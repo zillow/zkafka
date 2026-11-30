@@ -167,14 +167,11 @@ func (d dltOption) apply(w *Work) {
 			return
 		}
 
-		processError := ProcessError{}
-		if ok := errors.As(errProc, &processError); ok {
-			if processError.DisableDLTWrite {
-				return
-			}
+		if processError, ok := errors.AsType[ProcessError](errProc); ok && processError.DisableDLTWrite {
+			return
 		}
 
-		if _, err := writer.WriteRaw(ctx, &message.Key, message.value); err != nil {
+		if _, err := writer.WriteRaw(ctx, message.Key, message.Value); err != nil {
 			w.logger.Errorw(ctx, "Failed to forward to DLT", "error", err, "offset", message.Offset, "partition", message.Partition, "source_topic", message.Topic, "dlt_topic", d.dltConfig.Topic)
 		}
 	}

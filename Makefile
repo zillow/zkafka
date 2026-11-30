@@ -1,7 +1,7 @@
 # Directories containing independent Go modules.
-MODULE_DIRS = . example
+MODULE_DIRS = . example test
 GOLANGCI_VERSION=2.15.0
-AVRO_CMD_PATH=github.com/hamba/avro/v2/cmd/avrogen@v2.28.0
+AVRO_CMD_PATH=github.com/confluentinc/confluent-avro-go/v2/cmd/avrogen@v2.32.0
 
 
 # Sets up kafka broker using docker compose

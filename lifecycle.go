@@ -6,7 +6,7 @@ import (
 	"maps"
 	"time"
 
-	"github.com/sony/gobreaker"
+	"github.com/sony/gobreaker/v2"
 )
 
 type LifecyclePostReadMeta struct {

@@ -166,10 +166,11 @@ func TestWork_Run_CircuitBreaksOnProcessError(t *testing.T) {
 
 	l := zkafka.NoopLogger{}
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).AnyTimes().Return(msg, nil)
 
@@ -220,10 +221,11 @@ func TestWork_Run_DoNotSkipCircuitBreak(t *testing.T) {
 
 	l := zkafka.NoopLogger{}
 
-	failureMessage := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	failureMessage := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	r.EXPECT().Read(gomock.Any()).Return(failureMessage, nil).AnyTimes()
@@ -276,10 +278,11 @@ func TestWork_Run_DoSkipCircuitBreak(t *testing.T) {
 
 	l := zkafka.NoopLogger{}
 
-	failureMessage := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	failureMessage := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 
 	r := zkafka_mocks.NewMockReader(ctrl)
 
@@ -335,10 +338,11 @@ func TestWork_Run_CircuitBreaksOnProcessPanicInsideProcessorGoRoutine(t *testing
 
 	l := zkafka.NoopLogger{}
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).AnyTimes().Return(msg, nil)
 
@@ -445,10 +449,11 @@ func TestWork_Run_SpedUpIsFaster(t *testing.T) {
 	mockReader := zkafka_mocks.NewMockReader(ctrl)
 
 	mockReader.EXPECT().Read(gomock.Any()).DoAndReturn(func(ctx context.Context) (*zkafka.Message, error) {
-		return zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+		return &zkafka.Message{
 			Key:       new(uuid.NewString()),
-			Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-		}), nil
+			Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+			TimeStamp: time.Now(),
+		}, nil
 
 	}).AnyTimes()
 	mockReader.EXPECT().Close().Return(nil).AnyTimes()
@@ -528,11 +533,12 @@ func TestKafkaWork_ProcessorReturnsErrorIsLoggedAsWarning(t *testing.T) {
 	l.EXPECT().Debugw(gomock.Any(), gomock.Any()).AnyTimes()
 	l.EXPECT().Debugw(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("key"),
-		ValueData: "val",
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, "val"),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	mockReader := zkafka_mocks.NewMockReader(ctrl)
 	mockReader.EXPECT().Read(gomock.Any()).AnyTimes().Return(msg, nil)
 	mockClientProvider := zkafka.FakeClient{R: mockReader}
@@ -577,11 +583,12 @@ func TestKafkaWork_ProcessorTimeoutCausesContextCancellation(t *testing.T) {
 
 	l := zkafka.NoopLogger{}
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("key"),
-		ValueData: "val",
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, "val"),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 
 	mockReader := zkafka_mocks.NewMockReader(ctrl)
 	mockReader.EXPECT().Read(gomock.Any()).AnyTimes().Return(msg, nil)
@@ -1071,11 +1078,12 @@ func TestWork_Run_OnDoneCallbackCalledOnProcessorError(t *testing.T) {
 
 	l := zkafka.NoopLogger{}
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		ValueData: "val",
-		Marshaler: zkafka.KMarshalerShim{F: stringFormatter{}},
-	})
+		Value:     encodeValue(stringFormatter{}, "val"),
+		Marshaler: zkafka.FromCodec(stringFormatter{}),
+		TimeStamp: time.Now(),
+	}
 
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).AnyTimes().Return(msg, nil)
@@ -1129,11 +1137,12 @@ func TestWork_Run_WritesMetrics(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("key"),
-		ValueData: "val",
-		Marshaler: zkafka.KMarshalerShim{F: stringFormatter{}},
-	})
+		Value:     encodeValue(stringFormatter{}, "val"),
+		Marshaler: zkafka.FromCodec(stringFormatter{}),
+		TimeStamp: time.Now(),
+	}
 
 	msg.Topic = topicName
 	r := zkafka_mocks.NewMockReader(ctrl)
@@ -1186,7 +1195,7 @@ func TestWork_LifecycleHooksCalledForEachItem_Reader(t *testing.T) {
 	l := zkafka.NoopLogger{}
 
 	numMsgs := 5
-	msgs := getFakeMessages(topicName, numMsgs, struct{ name string }{name: "arish"}, zkafka.JSONMarshaler{})
+	msgs := getFakeMessages(topicName, numMsgs, struct{ name string }{name: "arish"}, zkafka.JSONCodec{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1251,7 +1260,7 @@ func TestWork_LifecycleHooksPostReadCanUpdateContext(t *testing.T) {
 	l := zkafka.NoopLogger{}
 
 	numMsgs := 1
-	msgs := getFakeMessages(topicName, numMsgs, "lydia", zkafka.JSONMarshaler{})
+	msgs := getFakeMessages(topicName, numMsgs, "lydia", zkafka.JSONCodec{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1310,7 +1319,7 @@ func TestWork_LifecycleHooksPostReadErrorDoesntHaltProcessing(t *testing.T) {
 	l := zkafka.NoopLogger{}
 
 	numMsgs := 1
-	msgs := getFakeMessages(topicName, numMsgs, "lydia", zkafka.JSONMarshaler{})
+	msgs := getFakeMessages(topicName, numMsgs, "lydia", zkafka.JSONCodec{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1365,7 +1374,7 @@ func TestWork_LifecycleHooksCalledForEachItem(t *testing.T) {
 
 	l := zkafka.NoopLogger{}
 	numMsgs := 5
-	msgs := getFakeMessages(topicName, numMsgs, struct{ name string }{name: "arish"}, zkafka.JSONMarshaler{})
+	msgs := getFakeMessages(topicName, numMsgs, struct{ name string }{name: "arish"}, zkafka.JSONCodec{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1462,11 +1471,12 @@ func NewFakeLifecycleHooks(mtx *sync.Mutex, state *FakeLifecycleState) zkafka.Li
 }
 
 func getRandomMessage() *zkafka.Message {
-	return zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	return &zkafka.Message{
 		Key:       new(fmt.Sprintf("%d", rand.Intn(5))),
 		DoneFunc:  func(ctx context.Context) {},
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 }
 
 func TestWork_CircuitBreaker_WithoutBusyLoopBreaker_DoesNotWaitsForCircuitToOpen(t *testing.T) {
@@ -1476,11 +1486,12 @@ func TestWork_CircuitBreaker_WithoutBusyLoopBreaker_DoesNotWaitsForCircuitToOpen
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		ValueData: struct{ name string }{name: "arish"},
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, struct{ name string }{name: "arish"}),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).Return(msg, nil).AnyTimes()
 
@@ -1535,11 +1546,12 @@ func TestWork_CircuitBreaker_WaitsForCircuitToOpen(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		ValueData: struct{ name string }{name: "arish"},
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, struct{ name string }{name: "arish"}),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).Return(msg, nil).AnyTimes()
@@ -1596,11 +1608,12 @@ func TestWork_DontDeadlockWhenCircuitBreakerIsInHalfOpen(t *testing.T) {
 	defer ctrl.Finish()
 
 	qr := zkafka_mocks.NewMockReader(ctrl)
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		ValueData: struct{ name string }{name: "stewy"},
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, struct{ name string }{name: "stewy"}),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	gomock.InOrder(
 		qr.EXPECT().Read(gomock.Any()).Times(1).Return(msg, nil),
 		qr.EXPECT().Read(gomock.Any()).AnyTimes().Return(nil, nil),
@@ -1667,11 +1680,12 @@ func Test_Bugfix_WorkPoolCanBeRestartedAfterShutdown(t *testing.T) {
 	l := zkafka.NoopLogger{}
 
 	mockReader := zkafka_mocks.NewMockReader(ctrl)
-	msg1 := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg1 := &zkafka.Message{
 		Key:       new("abc"),
-		ValueData: "def",
-		Marshaler: zkafka.KMarshalerShim{F: stringFormatter{}},
-	})
+		Value:     encodeValue(stringFormatter{}, "def"),
+		Marshaler: zkafka.FromCodec(stringFormatter{}),
+		TimeStamp: time.Now(),
+	}
 	mockReader.EXPECT().Read(gomock.Any()).Return(msg1, nil).AnyTimes()
 	mockReader.EXPECT().Close().Return(nil).AnyTimes()
 
@@ -1755,11 +1769,12 @@ func Test_MsgOrderingIsMaintainedPerKeyWithAnyNumberOfVirtualPartitions(t *testi
 	keyCount := 3
 	msgCount := 200
 	for i := range msgCount {
-		msg1 := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+		msg1 := &zkafka.Message{
 			Key:       new(strconv.Itoa(i % keyCount)),
-			ValueData: strconv.Itoa(i),
-			Marshaler: zkafka.KMarshalerShim{F: stringFormatter{}},
-		})
+			Value:     encodeValue(stringFormatter{}, strconv.Itoa(i)),
+			Marshaler: zkafka.FromCodec(stringFormatter{}),
+			TimeStamp: time.Now(),
+		}
 		readerCalls = append(readerCalls, mockReader.EXPECT().Read(gomock.Any()).Return(msg1, nil))
 	}
 	readerCalls = append(readerCalls, mockReader.EXPECT().Read(gomock.Any()).Return(nil, nil).AnyTimes())
@@ -1807,23 +1822,23 @@ func Test_MsgOrderingIsMaintainedPerKeyWithAnyNumberOfVirtualPartitions(t *testi
 
 	keyToMsgs := make(map[string][]*zkafka.Message)
 	for _, m := range processor.ProcessedMessages() {
-		keyToMsgs[m.Key] = append(keyToMsgs[m.Key], m)
+		keyToMsgs[*m.Key] = append(keyToMsgs[*m.Key], m)
 	}
 	vals0 := make([]int, 0, len(keyToMsgs["0"]))
 	for _, m := range keyToMsgs["0"] {
-		i, err := strconv.Atoi(string(m.Value()))
+		i, err := strconv.Atoi(string(m.Value))
 		require.NoError(t, err)
 		vals0 = append(vals0, i)
 	}
 	vals1 := make([]int, 0, len(keyToMsgs["1"]))
 	for _, m := range keyToMsgs["1"] {
-		i, err := strconv.Atoi(string(m.Value()))
+		i, err := strconv.Atoi(string(m.Value))
 		require.NoError(t, err)
 		vals1 = append(vals1, i)
 	}
 	vals2 := make([]int, 0, len(keyToMsgs["2"]))
 	for _, m := range keyToMsgs["2"] {
-		i, err := strconv.Atoi(string(m.Value()))
+		i, err := strconv.Atoi(string(m.Value))
 		require.NoError(t, err)
 		vals2 = append(vals2, i)
 	}
@@ -1846,11 +1861,12 @@ func TestWork_LifecycleHookReaderPanicIsHandledAndMessagingProceeds(t *testing.T
 		qr := zkafka_mocks.NewMockReader(ctrl)
 		numMsgs := 1
 		sentMsg := false
-		msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+		msg := &zkafka.Message{
 			Key:       new("1"),
-			ValueData: struct{ name string }{name: "arish"},
-			Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-		})
+			Value:     encodeValue(zkafka.JSONCodec{}, struct{ name string }{name: "arish"}),
+			Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+			TimeStamp: time.Now(),
+		}
 
 		qr.EXPECT().Read(gomock.Any()).AnyTimes().DoAndReturn(func(ctx context.Context) (*zkafka.Message, error) {
 			if !sentMsg {
@@ -1874,10 +1890,10 @@ func TestWork_LifecycleHookReaderPanicIsHandledAndMessagingProceeds(t *testing.T
 		m := sync.Mutex{}
 		var processedMsgs []*zkafka.Message
 		topicConfig := zkafka.ConsumerTopicConfig{
-			ClientID:         "test-config",
-			GroupID:          "group",
-			Topic:            "topic",
-			MarshalerFactory: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
+			ClientID:  "test-config",
+			GroupID:   "group",
+			Topic:     "topic",
+			Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
 		}
 		w := wf.Create(topicConfig, &p,
 			zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
@@ -1926,11 +1942,12 @@ func TestWork_ShutdownCausesRunExit(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		ValueData: struct{ name string }{name: "arish"},
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, struct{ name string }{name: "arish"}),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).Return(msg, nil).AnyTimes()
@@ -1977,11 +1994,12 @@ func BenchmarkWork_Run_CircuitBreaker_BusyLoopBreaker(b *testing.B) {
 	ctrl := gomock.NewController(b)
 	defer ctrl.Finish()
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		ValueData: struct{ name string }{name: "arish"},
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, struct{ name string }{name: "arish"}),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).Return(msg, nil).AnyTimes()
 
@@ -2021,11 +2039,12 @@ func BenchmarkWork_Run_CircuitBreaker_DisableBusyLoopBreaker(b *testing.B) {
 	ctrl := gomock.NewController(b)
 	defer ctrl.Finish()
 
-	msg := zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+	msg := &zkafka.Message{
 		Key:       new("1"),
-		ValueData: struct{ name string }{name: "arish"},
-		Marshaler: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
-	})
+		Value:     encodeValue(zkafka.JSONCodec{}, struct{ name string }{name: "arish"}),
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		TimeStamp: time.Now(),
+	}
 	r := zkafka_mocks.NewMockReader(ctrl)
 	r.EXPECT().Read(gomock.Any()).Return(msg, nil).AnyTimes()
 
@@ -2134,18 +2153,28 @@ func (w *workSettings) ShutdownSig() <-chan struct{} {
 	return w.shutdownSig
 }
 
-func getFakeMessages(topic string, numMsgs int, value any, formatter zkafka.Marshaler) []*zkafka.Message {
+func getFakeMessages(topic string, numMsgs int, value any, formatter zkafka.Codec) []*zkafka.Message {
 	msgs := make([]*zkafka.Message, numMsgs)
 
 	for i := range numMsgs {
 		key := fmt.Sprint(i)
-		msgs[i] = zkafka.GetMsgFromFake(&zkafka.FakeMessage{
+		msgs[i] = &zkafka.Message{
 			Key:       &key,
-			ValueData: value,
-			Marshaler: zkafka.KMarshalerShim{F: formatter},
-		})
+			Value:     encodeValue(formatter, value),
+			Marshaler: zkafka.FromCodec(formatter),
+			TimeStamp: time.Now(),
+		}
 		msgs[i].Topic = topic
 	}
 
 	return msgs
+}
+
+// encodeValue encodes v with codec, panicking on error so test setup stays short.
+func encodeValue(codec zkafka.Codec, v any) []byte {
+	b, err := codec.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
 }

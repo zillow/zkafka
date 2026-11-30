@@ -23,6 +23,7 @@ import (
 	"github.com/zillow/zkafka/v3/test/evolution/json2"
 	"github.com/zillow/zkafka/v3/test/evolution/proto1"
 	"github.com/zillow/zkafka/v3/test/evolution/proto2"
+	"github.com/zillow/zkafka/v3/zkafkasr"
 )
 
 // Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_BackwardCompatibleSchemasCanBeRegisteredAndReadFrom tests
@@ -60,9 +61,9 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_BackwardCompatibleSchemasC
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				Schema:              dummyEventSchema1,
 			},
@@ -73,9 +74,9 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_BackwardCompatibleSchemasC
 	writer2, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				Schema:              dummyEventSchema2,
 			},
@@ -117,9 +118,9 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_BackwardCompatibleSchemasC
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL:             "http://localhost:8081",
-			Deserialization: zkafka.DeserializationConfig{Schema: dummyEventSchema1},
+			Deserialization: zkafkasr.DeserializationConfig{Schema: dummyEventSchema1},
 		}),
 		GroupID: groupID,
 		AdditionalProps: map[string]any{
@@ -179,9 +180,9 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_OldProducerCanBeConsumedBy
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				Schema:              dummyEventSchema1,
 			},
@@ -208,9 +209,9 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_OldProducerCanBeConsumedBy
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL:             "http://localhost:8081",
-			Deserialization: zkafka.DeserializationConfig{Schema: dummyEventSchema2},
+			Deserialization: zkafkasr.DeserializationConfig{Schema: dummyEventSchema2},
 		}),
 		GroupID: groupID,
 		AdditionalProps: map[string]any{
@@ -265,9 +266,9 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_NewProducerCanBeConsumedBy
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				Schema:              dummyEventSchema2,
 			},
@@ -295,9 +296,9 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_NewProducerCanBeConsumedBy
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL:             "http://localhost:8081",
-			Deserialization: zkafka.DeserializationConfig{Schema: dummyEventSchema1},
+			Deserialization: zkafkasr.DeserializationConfig{Schema: dummyEventSchema1},
 		}),
 		GroupID: groupID,
 		AdditionalProps: map[string]any{
@@ -352,9 +353,9 @@ func Test_SchemaRegistryReal_Proto_AutoRegisterSchemas_BackwardCompatibleSchemas
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				//Schema:              dummyEventSchema1,
 			},
@@ -365,9 +366,9 @@ func Test_SchemaRegistryReal_Proto_AutoRegisterSchemas_BackwardCompatibleSchemas
 	writer2, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				//Schema:              dummyEventSchema2,
 			},
@@ -400,7 +401,7 @@ func Test_SchemaRegistryReal_Proto_AutoRegisterSchemas_BackwardCompatibleSchemas
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
 		}),
 		GroupID: groupID,
@@ -461,9 +462,9 @@ func Test_SchemaRegistryReal_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasC
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 			},
 		}),
@@ -473,9 +474,9 @@ func Test_SchemaRegistryReal_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasC
 	writer2, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 			},
 		}),
@@ -507,7 +508,7 @@ func Test_SchemaRegistryReal_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasC
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL: "http://localhost:8081",
 		}),
 		GroupID: groupID,
@@ -568,9 +569,9 @@ func Test_SchemaRegistry_Proto_AutoRegisterSchemas_BackwardCompatibleSchemasCanB
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 			},
 		}),
@@ -580,9 +581,9 @@ func Test_SchemaRegistry_Proto_AutoRegisterSchemas_BackwardCompatibleSchemasCanB
 	writer2, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 			},
 		}),
@@ -614,7 +615,7 @@ func Test_SchemaRegistry_Proto_AutoRegisterSchemas_BackwardCompatibleSchemasCanB
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
 		}),
 		GroupID: groupID,
@@ -675,9 +676,9 @@ func Test_SchemaRegistry_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasCanBe
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 			},
 		}),
@@ -687,9 +688,9 @@ func Test_SchemaRegistry_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasCanBe
 	writer2, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 			},
 		}),
@@ -720,7 +721,7 @@ func Test_SchemaRegistry_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasCanBe
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
 		}),
 		GroupID: groupID,

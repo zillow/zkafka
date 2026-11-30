@@ -43,7 +43,7 @@ type KReader struct {
 	topicConfig ConsumerTopicConfig
 	isClosed    bool
 
-	marshaler KMarshaler
+	marshaler Marshaler
 
 	logger     Logger
 	lifecycle  LifecycleHooks
@@ -55,7 +55,7 @@ type readerArgs struct {
 	cfg              Config
 	cCfg             ConsumerTopicConfig
 	consumerProvider confluentConsumerProvider
-	marshaler        KMarshaler
+	marshaler        Marshaler
 	l                Logger
 	prefix           string
 	hooks            LifecycleHooks
@@ -114,10 +114,7 @@ func (r *KReader) Read(ctx context.Context) (*Message, error) {
 	}
 	kmsg, err := r.consumer.ReadMessage(time.Duration(*r.topicConfig.ReadTimeoutMillis) * time.Millisecond)
 	if err != nil {
-		var v kafka.Error
-		//nolint:gocritic //single switch is okay
-		switch {
-		case errors.As(err, &v):
+		if v, ok := errors.AsType[kafka.Error](err); ok {
 			// timeouts occur (because the assigned partitions aren't being written to, lack of activity, etc.). We'll
 			// log them for debugging purposes
 			if v.Code() == kafka.ErrTimedOut {
@@ -127,7 +124,6 @@ func (r *KReader) Read(ctx context.Context) (*Message, error) {
 				r.logger.Debugw(ctx, "Retryable error occurred", "topics", r.topicConfig.topics(), "error", v)
 				return nil, nil
 			}
-			return nil, fmt.Errorf("failed to read kafka message: %w", err)
 		}
 		return nil, fmt.Errorf("failed to read kafka message: %w", err)
 	}
@@ -188,8 +184,7 @@ func (r *KReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
 	partition := msg.TopicPartition.Partition
 	offset := int64(msg.TopicPartition.Offset)
 	return &Message{
-		Key:            string(msg.Key),
-		isKeyNil:       msg.Key == nil,
+		Key:            messageKey(msg.Key),
 		Headers:        headerMap,
 		Partition:      partition,
 		Topic:          topicName,
@@ -197,7 +192,7 @@ func (r *KReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
 		Offset:         offset,
 		topicPartition: msg.TopicPartition,
 		TimeStamp:      msg.Timestamp,
-		doneFunc: func(ctx context.Context) {
+		DoneFunc: func(ctx context.Context) {
 			c.PushCompleted(msg.TopicPartition)
 			commitOffset := c.TryPop(ctx, partition)
 			if commitOffset == nil {
@@ -225,9 +220,18 @@ func (r *KReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
 				r.logger.Errorw(ctx, "Error storing offsets", "topicName", topicName, "groupID", r.topicConfig.GroupID, "partition", partition, "offset", offset, "error", err)
 			}
 		},
-		value:     msg.Value,
-		marshaler: r.marshaler,
+		Value:     msg.Value,
+		Marshaler: r.marshaler,
 	}
+}
+
+// messageKey returns the kafka message key as a string pointer, or nil for a keyless message.
+func messageKey(key []byte) *string {
+	if key == nil {
+		return nil
+	}
+	s := string(key)
+	return &s
 }
 
 // getRebalanceCb returns a callback which can be used during rebalances.
@@ -313,14 +317,14 @@ func getTopicName(topicName *string) string {
 }
 
 type ReaderSettings struct {
-	marshaler KMarshaler
+	marshaler Marshaler
 }
 
 // ReaderOption is a function that modify the KReader configurations
 type ReaderOption func(*ReaderSettings)
 
 // RMarshalerOption sets the marshaler for this reader
-func RMarshalerOption(marshaler KMarshaler) ReaderOption {
+func RMarshalerOption(marshaler Marshaler) ReaderOption {
 	return func(s *ReaderSettings) {
 		if marshaler != nil {
 			s.marshaler = marshaler
@@ -336,4 +340,10 @@ type TopicPartition struct {
 type Assignment struct {
 	Partition int32
 	Topic     string
+}
+
+// RCodecOption overrides the topic config's marshaler for this reader with FromCodec(codec), for example a zfmt
+// formatter.
+func RCodecOption(codec Codec) ReaderOption {
+	return RMarshalerOption(FromCodec(codec))
 }

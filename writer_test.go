@@ -35,7 +35,7 @@ func TestWriter_Write(t *testing.T) {
 	type fields struct {
 		Mutex     *sync.Mutex
 		Producer  KafkaProducer
-		marshaler KMarshaler
+		marshaler Marshaler
 	}
 	type args struct {
 		ctx   context.Context
@@ -60,7 +60,7 @@ func TestWriter_Write(t *testing.T) {
 		{
 			name: "has formatter and producer",
 			fields: fields{
-				marshaler: KMarshalerShim{F: stringFormatter{}},
+				marshaler: FromCodec(stringFormatter{}),
 				Producer:  p,
 			},
 			args: args{ctx: context.TODO(), value: "1"},
@@ -69,7 +69,7 @@ func TestWriter_Write(t *testing.T) {
 		{
 			name: "has formatter, producer, incompatible message type",
 			fields: fields{
-				marshaler: KMarshalerShim{F: stringFormatter{}},
+				marshaler: FromCodec(stringFormatter{}),
 				Producer:  p,
 			},
 			args:    args{ctx: context.TODO(), value: 5},
@@ -121,7 +121,7 @@ func TestWriter_WriteKey(t *testing.T) {
 		Mutex    *sync.Mutex
 		Producer KafkaProducer
 		conf     ProducerTopicConfig
-		fmt      Marshaler
+		fmt      Codec
 		isClosed bool
 	}
 	type args struct {
@@ -163,7 +163,7 @@ func TestWriter_WriteKey(t *testing.T) {
 			w := &KWriter{
 				producer:    tt.fields.Producer,
 				topicConfig: tt.fields.conf,
-				marshaler:   KMarshalerShim{F: tt.fields.fmt},
+				marshaler:   FromCodec(tt.fields.fmt),
 				isClosed:    tt.fields.isClosed,
 				logger:      NoopLogger{},
 				tracer:      noop.TracerProvider{}.Tracer(""),
@@ -200,7 +200,7 @@ func TestWriter_WriteKeyReturnsImmediateError(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{},
 		isClosed:    false,
-		marshaler:   KMarshalerShim{F: JSONMarshaler{}},
+		marshaler:   FromCodec(JSONCodec{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -240,7 +240,7 @@ func TestWriter_WritesMetrics(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
 		lifecycle:   hooks,
-		marshaler:   KMarshalerShim{F: stringFormatter{}},
+		marshaler:   FromCodec(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -276,7 +276,7 @@ func TestWriter_WriteSpecialCase(t *testing.T) {
 	type fields struct {
 		Mutex    *sync.Mutex
 		Producer KafkaProducer
-		fmt      Marshaler
+		fmt      Codec
 	}
 	type args struct {
 		ctx   context.Context
@@ -304,7 +304,7 @@ func TestWriter_WriteSpecialCase(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := &KWriter{
 				producer:  tt.fields.Producer,
-				marshaler: KMarshalerShim{F: tt.fields.fmt},
+				marshaler: FromCodec(tt.fields.fmt),
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
@@ -349,7 +349,7 @@ func TestWriter_PreWriteLifecycleHookCanAugmentHeaders(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
 		lifecycle:   hooks,
-		marshaler:   KMarshalerShim{F: stringFormatter{}},
+		marshaler:   FromCodec(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -379,7 +379,7 @@ func TestWriter_WithHeadersWriteOptionCanAugmentHeaders(t *testing.T) {
 	wr := &KWriter{
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
-		marshaler:   KMarshalerShim{F: stringFormatter{}},
+		marshaler:   FromCodec(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -398,9 +398,9 @@ func Test_WithHeadersUpdatesOnConflict(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	opt := WithHeaders(map[string]string{
+	opt := NewWriteOption(WithHeaders(map[string]string{
 		"abc": "def",
-	})
+	}))
 	msg := &kafka.Message{
 		Headers: []kafka.Header{
 			{
@@ -440,7 +440,7 @@ func TestWriter_PreWriteLifecycleHookErrorDoesntHaltProcessing(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
 		lifecycle:   hooks,
-		marshaler:   KMarshalerShim{F: stringFormatter{}},
+		marshaler:   FromCodec(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -532,7 +532,7 @@ func Test_newWriter(t *testing.T) {
 				conf:      Config{BootstrapServers: []string{"localhost:9092"}},
 				producerP: defaultConfluentProducerProvider{}.NewProducer,
 				topicConfig: ProducerTopicConfig{
-					MarshalerFactory: KMarshalerShim{F: stringFormatter{}},
+					Marshaler: FromCodec(stringFormatter{}),
 				},
 			},
 			wantErr: false,
@@ -565,7 +565,7 @@ func TestWriter_WithOptions(t *testing.T) {
 	require.Nil(t, w.marshaler, "expected nil marshaler")
 
 	settings := WriterSettings{}
-	WMarshalerOption(KMarshalerShim{F: stringFormatter{}})(&settings)
+	WMarshalerOption(FromCodec(stringFormatter{}))(&settings)
 	require.NotNil(t, settings.marshaler, "expected non-nil marshaler")
 }
 
@@ -603,4 +603,27 @@ func (l *testLifecycleHooks) PostProcessing(ctx context.Context, meta LifecycleP
 func (l *testLifecycleHooks) PostAck(ctx context.Context, meta LifecyclePostAckMeta) error {
 	l.postAckMeta = append(l.postAckMeta, meta)
 	return nil
+}
+
+func TestNewWriteOption_MergesOptionsInOrderAndSkipsNil(t *testing.T) {
+	// arrange
+	first := WithHeaders(map[string]string{"a": "1", "b": "1"})
+	second := WithHeaders(map[string]string{"b": "2"})
+
+	// act
+	got := NewWriteOption(first, nil, second, WithHeaders(nil))
+
+	// assert
+	require.Equal(t, WriteOption{Headers: map[string]string{"a": "1", "b": "2"}}, got)
+}
+
+func TestNewWriteOption_NoOptions(t *testing.T) {
+	// arrange
+	var opts []func(*WriteOption)
+
+	// act
+	got := NewWriteOption(opts...)
+
+	// assert
+	require.Equal(t, WriteOption{}, got)
 }

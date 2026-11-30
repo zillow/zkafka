@@ -189,7 +189,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic"},
-				opts:        []ReaderOption{RMarshalerOption(KMarshalerShim{F: stringFormatter{}})},
+				opts:        []ReaderOption{RMarshalerOption(FromCodec(stringFormatter{}))},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -198,14 +198,14 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					MarshalerFactory:      KMarshalerShim{F: JSONMarshaler{}},
+					Marshaler:             FromCodec(JSONCodec{}),
 					ReadTimeoutMillis:     new(1000),
 					ProcessTimeoutMillis:  new(60000),
 					SessionTimeoutMillis:  new(61000),
 					MaxPollIntervalMillis: new(61000),
 				},
 				logger:    NoopLogger{},
-				marshaler: KMarshalerShim{F: stringFormatter{}},
+				marshaler: FromCodec(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -222,7 +222,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic", ReadTimeoutMillis: new(10000), ProcessTimeoutMillis: new(10000), SessionTimeoutMillis: new(20000), MaxPollIntervalMillis: new(21000)},
-				opts:        []ReaderOption{RMarshalerOption(KMarshalerShim{F: stringFormatter{}})},
+				opts:        []ReaderOption{RMarshalerOption(FromCodec(stringFormatter{}))},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -231,14 +231,14 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					MarshalerFactory:      KMarshalerShim{F: JSONMarshaler{}},
+					Marshaler:             FromCodec(JSONCodec{}),
 					ReadTimeoutMillis:     new(10000),
 					ProcessTimeoutMillis:  new(10000),
 					SessionTimeoutMillis:  new(20000),
 					MaxPollIntervalMillis: new(21000),
 				},
 				logger:    NoopLogger{},
-				marshaler: KMarshalerShim{F: stringFormatter{}},
+				marshaler: FromCodec(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -353,21 +353,21 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
-				opts:        []WriterOption{WMarshalerOption(KMarshalerShim{F: stringFormatter{}})},
+				opts:        []WriterOption{WMarshalerOption(FromCodec(stringFormatter{}))},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					MarshalerFactory: KMarshalerShim{F: JSONMarshaler{}},
-					NagleDisable:     new(true),
-					LingerMillis:     0,
+					Marshaler:    FromCodec(JSONCodec{}),
+					NagleDisable: new(true),
+					LingerMillis: 0,
 				},
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
-				marshaler: KMarshalerShim{F: stringFormatter{}},
+				marshaler: FromCodec(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -383,21 +383,21 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic", LingerMillis: 1, NagleDisable: new(false)},
-				opts:        []WriterOption{WMarshalerOption(KMarshalerShim{F: stringFormatter{}})},
+				opts:        []WriterOption{WMarshalerOption(FromCodec(stringFormatter{}))},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					MarshalerFactory: KMarshalerShim{F: JSONMarshaler{}},
-					NagleDisable:     new(false),
-					LingerMillis:     1,
+					Marshaler:    FromCodec(JSONCodec{}),
+					NagleDisable: new(false),
+					LingerMillis: 1,
 				},
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
-				marshaler: KMarshalerShim{F: stringFormatter{}},
+				marshaler: FromCodec(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -474,20 +474,20 @@ func TestClient_Close(t *testing.T) {
 	r1, err := newReader(readerArgs{
 		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
 		cCfg: ConsumerTopicConfig{
-			MarshalerFactory: KMarshalerShim{F: stringFormatter{}},
+			Marshaler: FromCodec(stringFormatter{}),
 		},
 		consumerProvider: m,
-		marshaler:        KMarshalerShim{F: stringFormatter{}},
+		marshaler:        FromCodec(stringFormatter{}),
 		l:                &NoopLogger{},
 	})
 	require.NoError(t, err)
 	r2, err := newReader(readerArgs{
 		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
 		cCfg: ConsumerTopicConfig{
-			MarshalerFactory: KMarshalerShim{F: stringFormatter{}},
+			Marshaler: FromCodec(stringFormatter{}),
 		},
 		consumerProvider: m,
-		marshaler:        KMarshalerShim{F: stringFormatter{}},
+		marshaler:        FromCodec(stringFormatter{}),
 		l:                &NoopLogger{},
 	})
 	require.NoError(t, err)
@@ -539,10 +539,6 @@ func TestClient_Close(t *testing.T) {
 	}
 }
 
-// Test_getFormatter_Consumer and Test_getFormatter_Producer tests have been removed
-// because the getFormatter function no longer exists. The config API has changed to use
-// MarshalerFactory instead of Formatter.
-
 func TestClient_ConsumerProviderOptionAllowsForInjectionOfCustomConsumer(t *testing.T) {
 	defer recoverThenFail(t)
 	ctrl := gomock.NewController(t)
@@ -575,7 +571,7 @@ func TestClient_ConsumerProviderOptionAllowsForInjectionOfCustomConsumer(t *test
 
 	msg, err := reader.Read(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, "hello", msg.Key)
+	require.Equal(t, new("hello"), msg.Key)
 }
 
 type mockConfluentConsumerProvider struct {
@@ -673,11 +669,11 @@ func Test_makeConfig_Consumer(t *testing.T) {
 			args: args{
 				conf: Config{},
 				topicConfig: ConsumerTopicConfig{
-					ClientID:         "clientid",
-					GroupID:          "group",
-					Topic:            "",
-					MarshalerFactory: KMarshalerShim{F: stringFormatter{}},
-					Transaction:      true,
+					ClientID:    "clientid",
+					GroupID:     "group",
+					Topic:       "",
+					Marshaler:   FromCodec(stringFormatter{}),
+					Transaction: true,
 				},
 			},
 			wantErr: "invalid consumer config, missing bootstrap server addresses",
@@ -690,11 +686,11 @@ func Test_makeConfig_Consumer(t *testing.T) {
 					BootstrapServers: []string{"http://localhost:8080", "https://localhost:8081"},
 				},
 				topicConfig: ConsumerTopicConfig{
-					ClientID:         "clientid",
-					GroupID:          "group",
-					Topic:            "",
-					MarshalerFactory: KMarshalerShim{F: stringFormatter{}},
-					Transaction:      true,
+					ClientID:    "clientid",
+					GroupID:     "group",
+					Topic:       "",
+					Marshaler:   FromCodec(stringFormatter{}),
+					Transaction: true,
 				},
 			},
 			want: kafka.ConfigMap{
@@ -1141,6 +1137,8 @@ func Test_makeConfig_Producer(t *testing.T) {
 
 func assertEqual(t *testing.T, got, want any, opts ...cmp.Option) {
 	t.Helper()
+	// topic configs hold a FromCodec adapter; compare the codec it wraps rather than refusing the unexported field
+	opts = append(opts, cmp.AllowUnexported(codecMarshaler{}))
 	if diff := cmp.Diff(got, want, opts...); diff != "" {
 		diff = fmt.Sprintf("\ngot: -\nwant: +\n%s", diff)
 		t.Fatal(diff)

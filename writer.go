@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -21,13 +22,13 @@ type Writer interface {
 	// Write sends messages to kafka with message key set as nil.
 	// The value arg passed to this method is marshaled by
 	// the configured marshaler and used as the kafka message's value
-	Write(ctx context.Context, value any, opts ...WriteOption) (Response, error)
+	Write(ctx context.Context, value any, opts ...func(*WriteOption)) (Response, error)
 	// WriteKey send message to kafka with a defined keys.
 	// The value arg passed to this method is marshaled by
 	// the configured marshaler and used as the kafka message's value
-	WriteKey(ctx context.Context, key string, value any, opts ...WriteOption) (Response, error)
+	WriteKey(ctx context.Context, key string, value any, opts ...func(*WriteOption)) (Response, error)
 	// WriteRaw sends messages to kafka. The caller is responsible for marshaling the data themselves.
-	WriteRaw(ctx context.Context, key *string, value []byte, opts ...WriteOption) (Response, error)
+	WriteRaw(ctx context.Context, key *string, value []byte, opts ...func(*WriteOption)) (Response, error)
 	Close()
 }
 
@@ -46,7 +47,7 @@ type KWriter struct {
 	mu          sync.Mutex
 	producer    KafkaProducer
 	topicConfig ProducerTopicConfig
-	marshaler   KMarshaler
+	marshaler   Marshaler
 	logger      Logger
 	tracer      trace.Tracer
 	p           propagation.TextMapPropagator
@@ -63,7 +64,7 @@ type writerArgs struct {
 	cfg              Config
 	pCfg             ProducerTopicConfig
 	producerProvider confluentProducerProvider
-	marshaler        KMarshaler
+	marshaler        Marshaler
 	l                Logger
 	t                trace.Tracer
 	p                propagation.TextMapPropagator
@@ -112,14 +113,14 @@ func newWriter(args writerArgs) (*KWriter, error) {
 // Write sends messages to kafka with message key set as nil.
 // The value arg passed to this method is marshaled by
 // the configured marshaler and used as the kafka message's value
-func (w *KWriter) Write(ctx context.Context, value any, opts ...WriteOption) (Response, error) {
+func (w *KWriter) Write(ctx context.Context, value any, opts ...func(*WriteOption)) (Response, error) {
 	return w.write(ctx, keyValuePair{value: value}, opts...)
 }
 
 // WriteKey send message to kafka with a defined keys.
 // The value arg passed to this method is marshaled by
 // the configured marshaler and used as the kafka message's value
-func (w *KWriter) WriteKey(ctx context.Context, key string, value any, opts ...WriteOption) (Response, error) {
+func (w *KWriter) WriteKey(ctx context.Context, key string, value any, opts ...func(*WriteOption)) (Response, error) {
 	return w.write(ctx, keyValuePair{
 		key:   &key,
 		value: value,
@@ -130,14 +131,9 @@ func (w *KWriter) WriteKey(ctx context.Context, key string, value any, opts ...W
 // WriteRaw raw doesn't use a marshaler to marshal the value data and instead takes the bytes as is and places them
 // as the value for the kafka message
 // It's convenient for forwarding message in dead letter operations.
-func (w *KWriter) WriteRaw(ctx context.Context, key *string, value []byte, opts ...WriteOption) (Response, error) {
+func (w *KWriter) WriteRaw(ctx context.Context, key *string, value []byte, opts ...func(*WriteOption)) (Response, error) {
 	kafkaMessage := makeProducerMessageRaw(ctx, w.topicConfig.Topic, key, value)
-	for _, opt := range opts {
-		if opt == nil {
-			continue
-		}
-		opt.apply(&kafkaMessage)
-	}
+	NewWriteOption(opts...).apply(&kafkaMessage)
 	if w.lifecycle.PreWrite != nil {
 		resp, err := w.lifecycle.PreWrite(ctx, LifecyclePreWriteMeta{})
 		if err != nil {
@@ -225,7 +221,7 @@ func (w *KWriter) startSpan(ctx context.Context, msg *kafka.Message) spanWrapper
 	return spanWrapper{span: span}
 }
 
-func (w *KWriter) write(ctx context.Context, msg keyValuePair, opts ...WriteOption) (Response, error) {
+func (w *KWriter) write(ctx context.Context, msg keyValuePair, opts ...func(*WriteOption)) (Response, error) {
 	value, err := w.marshal(ctx, msg.value)
 	if err != nil {
 		return Response{}, err
@@ -236,11 +232,11 @@ func (w *KWriter) write(ctx context.Context, msg keyValuePair, opts ...WriteOpti
 
 func (w *KWriter) marshal(_ context.Context, value any) ([]byte, error) {
 	if w.marshaler == nil {
-		return nil, errors.New("marshaler or confluent marshaler is not supplied to produce kafka message")
+		return nil, errors.New("no marshaler configured for writer")
 	}
-	return w.marshaler.Marshal(MarshReq{
-		topic: w.topicConfig.Topic,
-		v:     value,
+	return w.marshaler.Marshal(MarshalRequest{
+		Topic: w.topicConfig.Topic,
+		Value: value,
 	})
 }
 
@@ -253,15 +249,15 @@ func (w *KWriter) Close() {
 }
 
 type WriterSettings struct {
-	marshaler               KMarshaler
+	marshaler               Marshaler
 	DisableTracePropagation bool
 }
 
 // WriterOption is a function that modify the writer configurations
 type WriterOption func(*WriterSettings)
 
-// WMarshalerOption sets the marshaler for this writer
-func WMarshalerOption(marshaler KMarshaler) WriterOption {
+// WMarshalerOption overrides the topic config's marshaler for this writer.
+func WMarshalerOption(marshaler Marshaler) WriterOption {
 	return func(s *WriterSettings) {
 		if marshaler != nil {
 			s.marshaler = marshaler
@@ -269,33 +265,48 @@ func WMarshalerOption(marshaler KMarshaler) WriterOption {
 	}
 }
 
-// WriteOption is a function that modifies the kafka.Message to be transmitted
-type WriteOption interface {
-	apply(s *kafka.Message)
+// WCodecOption overrides the topic config's marshaler for this writer with FromCodec(codec), for example a zfmt
+// formatter.
+func WCodecOption(codec Codec) WriterOption {
+	return WMarshalerOption(FromCodec(codec))
 }
 
-// WithHeaders allows for the specification of headers. Specified headers will override collisions.
-func WithHeaders(headers map[string]string) WriteOption { return withHeaderOption{headers: headers} }
-
-type withHeaderOption struct {
-	headers map[string]string
+// WriteOption holds the options of a single write, built from the option functions passed to Write, WriteKey and
+// WriteRaw. Its fields are exported so other Writer implementations, such as in-memory test fakes, can see what a
+// caller asked for.
+type WriteOption struct {
+	// Headers are added to the kafka message, replacing any header with the same key.
+	Headers map[string]string
 }
 
-func (o withHeaderOption) apply(s *kafka.Message) {
-	updateHeaders := func(k, v string) {
-		header := kafka.Header{
-			Key:   k,
-			Value: []byte(v),
+// NewWriteOption applies opts in order and returns the resulting WriteOption. Nil functions are skipped. Writer
+// implementations use it to read the options passed to a write.
+func NewWriteOption(opts ...func(*WriteOption)) WriteOption {
+	var o WriteOption
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&o)
 		}
-		for i, h := range s.Headers {
-			if h.Key == k {
-				s.Headers[i] = header
-				return
-			}
-		}
-		s.Headers = append(s.Headers, header)
 	}
-	for k, v := range o.headers {
-		updateHeaders(k, v)
+	return o
+}
+
+// WithHeaders adds headers to the written message. When several options set the same header, the last one wins.
+func WithHeaders(headers map[string]string) func(*WriteOption) {
+	return func(o *WriteOption) {
+		if len(headers) == 0 {
+			return
+		}
+		if o.Headers == nil {
+			o.Headers = make(map[string]string, len(headers))
+		}
+		maps.Copy(o.Headers, headers)
+	}
+}
+
+// apply sets o's headers on msg, replacing headers with the same key.
+func (o WriteOption) apply(msg *kafka.Message) {
+	for k, v := range o.Headers {
+		addStringAttribute(msg, k, []byte(v))
 	}
 }

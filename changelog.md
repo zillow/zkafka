@@ -4,31 +4,80 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to Semantic Versioning.
 
-## 3.0.0 (Oct 27, 2026)
+## 3.0.0 (Unreleased)
 
-Breaking: formatter selection by `zfmt.FormatterType` string is replaced by marshaler values passed in code, and the
-module path moves from `github.com/zillow/zkafka/v2` to `github.com/zillow/zkafka/v3`.
+Breaking: formatter selection by `zfmt.FormatterType` string is replaced by marshaler values passed in code, schema
+registry support moves to the new `zkafkasr` package, and the module path moves from `github.com/zillow/zkafka/v2`
+to `github.com/zillow/zkafka/v3`. zkafka now requires Go 1.27.
 
-1. Removed the dependency on `github.com/zillow/zfmt`. zkafka no longer pulls protobuf, gogen-avro or heetch/avro into
-   consumers that only send JSON. The default marshaler is `zkafka.JSONMarshaler` (`encoding/json`), the same wire format
-   as `zfmt.JSONFormatter`.
-2. `ConsumerTopicConfig.Formatter`, `ProducerTopicConfig.Formatter`, `SchemaID` and `SchemaRegistry` are removed, as are
-   the `CustomFmt`, `AvroSchemaRegistry`, `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants. Both topic configs
-   gain `MarshalerFactory KMarshalerFactory`; nil means JSON.
-3. New `Marshaler` (`Marshal(v any) ([]byte, error)`, `Unmarshal(b []byte, v any) error`) and topic-aware `KMarshaler`
-   interfaces. `KMarshalerShim{F: m}` adapts any `Marshaler` (every zfmt formatter module, or your own type) and satisfies
-   both `KMarshaler` and `KMarshalerFactory`.
-4. Schema registry support is exposed as `NewAvroSchemaRegistryMarshalerFactory`, `NewProtoSchemaRegistryMarshalerFactory`
-   and `NewJsonSchemaRegistryMarshalerFactory`, each taking the `SchemaRegistryConfig` that used to live on the topic config.
-   The avro marshaler keeps the schema-ID cache from 2.3.1 and now returns an error, rather than panicking, on payloads
-   shorter than the 5 byte confluent header.
-5. `RFormatterOption` / `WFormatterOption` are renamed `RMarshalerOption` / `WMarshalerOption` and take a `KMarshaler`.
-   `FakeMessage.Fmt` is renamed `FakeMessage.Marshaler`; `GetFakeMessage` takes a `KMarshaler`.
-6. The examples are their own module (`github.com/zillow/zkafka/v3/example`) and show zfmt formatters chosen at the call site.
-   The zfmt formatter modules (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`, from `v1.0.0-alpha.1`) require Go 1.27;
-   zkafka itself does not depend on them and stays on Go 1.26.
+### Marshalers
 
-Migration:
+1. Removed the dependency on `github.com/zillow/zfmt`. The `zkafka` package imports no serialization library beyond
+   `encoding/json`, so a service that only sends JSON no longer links protobuf, avro or the schema registry serdes.
+   Those modules can still appear in a consumer's module graph through confluent-kafka-go's own `go.mod`, but they are
+   only built when `zkafkasr` is imported.
+2. New `Marshaler` interface: `Marshal(MarshalRequest) ([]byte, error)` and `Unmarshal(UnmarshalRequest) error`. The
+   request structs carry the topic and have exported fields (`Topic`, `Value`, `Data`, `Target`), so marshalers can be
+   implemented, called and mocked outside zkafka.
+3. New `Codec` interface for topic-agnostic formatters (`Marshal(v any) ([]byte, error)`,
+   `Unmarshal(b []byte, v any) error`) and `FromCodec(c)` to adapt one to a `Marshaler`. Every zfmt formatter module
+   (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`, `v1.0.0-alpha.1` and later) is a `Codec`. The method is spelled
+   `Marshal`: v2's `zfmt.Formatter` used `Marshall`, so custom formatters must rename it, and zfmt 1.x formatters do
+   not satisfy `Codec`.
+4. `JSONCodec` (`encoding/json`) replaces the v2 `JSONFormatter` default. A nil marshaler means
+   `FromCodec(JSONCodec{})`, the same wire format as before.
+5. `ConsumerTopicConfig.Formatter`, `ProducerTopicConfig.Formatter`, `SchemaID` and `SchemaRegistry` are removed, with
+   their `GetFormatter()` and `GetSchemaID()` accessors and the `CustomFmt`, `AvroSchemaRegistry`,
+   `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants. Both topic configs gain `Marshaler Marshaler`.
+6. Topic configs are no longer plain data: the format and the schema registry URL can't be decoded from YAML or
+   environment variables any more. Choose the marshaler in code, from your own config values if they vary by
+   environment.
+7. `RFormatterOption` / `WFormatterOption` are replaced by `RMarshalerOption` / `WMarshalerOption`, which take a
+   `Marshaler`, and `RCodecOption` / `WCodecOption`, which take a `Codec`.
+
+### Schema registry (`zkafkasr`)
+
+1. Package `github.com/zillow/zkafka/v3/zkafkasr` provides `NewAvroMarshaler`, `NewProtoMarshaler` and
+   `NewJSONMarshaler`, each taking a `zkafkasr.Config` (was `zkafka.SchemaRegistryConfig`) and returning
+   `(zkafka.Marshaler, error)`. A missing URL, an avro marshaler with neither schema set, or an avro schema that
+   doesn't parse is an error at construction rather than on the first read or write.
+2. `Config.Client` lets several marshalers share one `schemaregistry.Client` and its schema and ID caches. v2 shared
+   one client per `zkafka.Client` implicitly; without `Client`, each marshaler now creates its own.
+3. The avro marshaler uses confluent-kafka-go's `serde/avrov3`, backed by
+   `github.com/confluentinc/confluent-avro-go`, Confluent's maintained fork of the archived `hamba/avro`. Generated
+   types keep the same `avro` struct tags.
+4. The avro marshaler parses its schemas once at construction and caches the registered schema ID per topic, so writes
+   no longer re-parse the schema and re-fingerprint it per message. The resolved-schema cache by schema ID from 2.3.1 is
+   kept for reads.
+5. Errors name the package and the failing step, for example `zkafkasr: get avro schema id for topic orders: ...`.
+
+### Messages and writes
+
+1. `Message.Key` is a `*string`, nil for a keyless message, replacing the `Key string` plus hidden nil flag.
+2. `Message.Value`, `Message.Marshaler` and `Message.DoneFunc` are public fields. `Message.Value()` is removed; read the
+   field, or `bytes.Clone(msg.Value)` for a copy. `Decode` uses JSON when `Marshaler` is nil, and `Done` does nothing
+   when `DoneFunc` is nil.
+3. `GetFakeMessage`, `GetMsgFromFake` and `FakeMessage` are removed: build a `Message` directly. `FakeClient` stays.
+4. `WriteOption` is a struct with exported fields (`Headers`), and write options are `func(*WriteOption)`:
+   `Write`, `WriteKey` and `WriteRaw` take `opts ...func(*WriteOption)`. `WithHeaders` keeps its name and returns one.
+   `NewWriteOption(opts...)` lets other `Writer` implementations, such as test fakes, read the options a caller passed.
+   The regenerated `mocks.MockWriter` matches the new signatures.
+5. Fixed: dead-letter forwarding gave keyless messages an empty-string key, so they were partitioned by hash instead of
+   round-robin. Keyless messages now stay keyless.
+
+### Other
+
+1. The OTel instrumentation scope is `github.com/zillow/zkafka/v3` (was `.../v2`). Dashboards or monitors filtered on
+   `otel.scope.name` need updating. The instrumentation version, previously hard-coded as `v1.0.0`, is no longer set.
+2. The circuit breaker uses `github.com/sony/gobreaker/v2`. Behavior is unchanged, including `DisableCircuitBreak`
+   counting as a success.
+3. Dependencies are on their latest releases, including confluent-kafka-go v2.16.1 and otel v1.47.0.
+4. The integration tests are their own module (`github.com/zillow/zkafka/v3/test`), so their generated heetch/avro and
+   protobuf fixtures no longer enter importers' module graphs.
+5. The examples are their own module (`github.com/zillow/zkafka/v3/example`) and show zfmt formatters chosen at the call
+   site.
+
+### Migration
 
 ```go
 // before (v2)
@@ -38,22 +87,29 @@ cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t", For
 // after (v3)
 import "github.com/zillow/zfmt/zfmtproto"
 cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
-	MarshalerFactory: zkafka.KMarshalerShim{F: zfmtproto.RawFormatter{}}}
+	Marshaler: zkafka.FromCodec(zfmtproto.RawFormatter{})}
 ```
 
-| v2 | v3 | Module |
+| v2 | v3 | Package |
 |---|---|---|
-| `zfmt.JSONFmt` (or unset) | leave `MarshalerFactory` nil, or `KMarshalerShim{F: zkafka.JSONMarshaler{}}` | built in |
-| `zfmt.StringFmt` | `KMarshalerShim{F: zfmtbytes.Formatter{}}` | `github.com/zillow/zfmt/zfmtbytes` |
-| `zfmt.ProtoRawFmt` / `ProtoBase64Fmt` / `ProtoJSONFmt` | `KMarshalerShim{F: zfmtproto.RawFormatter{}}` / `Base64Formatter{}` / `JSONFormatter{}` | `github.com/zillow/zfmt/zfmtproto` |
-| `zfmt.AvroFmt` | `KMarshalerShim{F: zfmtavro.NewFormatter()}` | `github.com/zillow/zfmt/zfmtavro` |
-| `zfmt.AvroSchemaFmt` + `SchemaID` | `KMarshalerShim{F: zfmtavro.NewSchematizedFormatter(id)}` | `github.com/zillow/zfmt/zfmtavro` |
-| `zfmt.JSONSchemaFmt` + `SchemaID` | `zkafka.NewJsonSchemaRegistryMarshalerFactory(cfg)`; zfmt no longer ships a schematized JSON formatter | built in |
-| `zkafka.AvroSchemaRegistry` + `SchemaRegistry` | `zkafka.NewAvroSchemaRegistryMarshalerFactory(cfg)` | built in |
-| `zkafka.ProtoSchemaRegistry` + `SchemaRegistry` | `zkafka.NewProtoSchemaRegistryMarshalerFactory(cfg)` | built in |
-| `zkafka.JSONSchemaRegistry` + `SchemaRegistry` | `zkafka.NewJsonSchemaRegistryMarshalerFactory(cfg)` | built in |
-| `zkafka.CustomFmt` + `WFormatterOption(f)` | `WMarshalerOption(KMarshalerShim{F: f})` | built in |
-| `FakeMessage{Fmt: f}` | `FakeMessage{Marshaler: KMarshalerShim{F: f}}` | built in |
+| `zfmt.JSONFmt` (or unset) | leave `Marshaler` nil, or `zkafka.FromCodec(zkafka.JSONCodec{})` | `zkafka` |
+| `zfmt.StringFmt` | `zkafka.FromCodec(zfmtbytes.Formatter{})` | `github.com/zillow/zfmt/zfmtbytes` |
+| `zfmt.ProtoRawFmt` / `ProtoBase64Fmt` / `ProtoJSONFmt` | `zkafka.FromCodec(zfmtproto.RawFormatter{})` / `Base64Formatter{}` / `JSONFormatter{}` | `github.com/zillow/zfmt/zfmtproto` |
+| `zfmt.AvroFmt` | `zkafka.FromCodec(zfmtavro.NewFormatter())` | `github.com/zillow/zfmt/zfmtavro` |
+| `zfmt.AvroSchemaFmt` + `SchemaID` | `zkafka.FromCodec(zfmtavro.NewSchematizedFormatter(id))` | `github.com/zillow/zfmt/zfmtavro` |
+| `zfmt.JSONSchemaFmt` + `SchemaID` | `zkafkasr.NewJSONMarshaler(cfg)`; zfmt no longer ships a schematized JSON formatter | `zkafkasr` |
+| `zfmt.ProtoSchemaDeprecatedFmt` | Removed. It never interoperated with schema registry; use `zkafkasr.NewProtoMarshaler(cfg)` | `zkafkasr` |
+| `zkafka.AvroSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewAvroMarshaler(cfg)` | `zkafkasr` |
+| `zkafka.ProtoSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewProtoMarshaler(cfg)` | `zkafkasr` |
+| `zkafka.JSONSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewJSONMarshaler(cfg)` | `zkafkasr` |
+| `zkafka.SchemaRegistryConfig` / `SerializationConfig` / `DeserializationConfig` | `zkafkasr.Config` / `SerializationConfig` / `DeserializationConfig` | `zkafkasr` |
+| `zkafka.CustomFmt` + `WFormatterOption(f)` | `WCodecOption(f)`, or `WMarshalerOption(m)` | `zkafka` |
+| `RFormatterOption(f)` | `RCodecOption(f)`, or `RMarshalerOption(m)` | `zkafka` |
+| `cfg.GetFormatter()` / `cfg.GetSchemaID()` | `cfg.Marshaler` | `zkafka` |
+| `msg.Key` (`string`) | `msg.Key` (`*string`, nil when keyless) | `zkafka` |
+| `msg.Value()` | `msg.Value`, or `bytes.Clone(msg.Value)` | `zkafka` |
+| `GetMsgFromFake(&FakeMessage{Key: k, ValueData: v, Marshaler: m})` | `&Message{Key: k, Value: encoded, Marshaler: m}` | `zkafka` |
+| `WithHeaders(h)` (a `WriteOption`) | `WithHeaders(h)` (a `func(*WriteOption)`) | `zkafka` |
 
 ## 2.3.1 (Jul 24, 2026)
 

@@ -15,9 +15,9 @@ func main() {
 	writer, err := zkafka.NewClient(zkafka.Config{
 		BootstrapServers: []string{"localhost:29092"},
 	}).Writer(ctx, zkafka.ProducerTopicConfig{
-		ClientID:         "example",
-		Topic:            "zkafka-example-topic",
-		MarshalerFactory: zkafka.KMarshalerShim{F: zfmtjson.Formatter{}},
+		ClientID:  "example",
+		Topic:     "zkafka-example-topic",
+		Marshaler: zkafka.FromCodec(zfmtjson.Formatter{}),
 	})
 	randomNames := []string{"stewy", "lydia", "asif", "mike", "justin"}
 	if err != nil {

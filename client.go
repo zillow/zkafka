@@ -20,6 +20,8 @@ type ClientProvider interface {
 // static type checking for the convenient Writer interface
 var _ ClientProvider = (*Client)(nil)
 
+// instrumentationName is the OTel instrumentation scope of zkafka's spans. It follows the module path, so it changed
+// from github.com/zillow/zkafka/v2 in v3.
 const instrumentationName = "github.com/zillow/zkafka/v3"
 
 // Client helps instantiate usable readers and writers
@@ -75,15 +77,11 @@ func (c *Client) Reader(_ context.Context, topicConfig ConsumerTopicConfig, opts
 	if exist && !r.isClosed {
 		return r, nil
 	}
-	marshaler, err := topicConfig.MarshalerFactory.GetMarshaler()
-	if err != nil {
-		return nil, err
-	}
 	reader, err := newReader(readerArgs{
 		cfg:              c.conf,
 		cCfg:             topicConfig,
 		consumerProvider: c.consumerProvider,
-		marshaler:        marshaler,
+		marshaler:        topicConfig.Marshaler,
 		l:                c.logger,
 		prefix:           c.groupPrefix,
 		hooks:            c.lifecycle,
@@ -117,15 +115,11 @@ func (c *Client) Writer(_ context.Context, topicConfig ProducerTopicConfig, opts
 	if exist && !w.isClosed {
 		return w, nil
 	}
-	marshaler, err := topicConfig.MarshalerFactory.GetMarshaler()
-	if err != nil {
-		return nil, err
-	}
 	writer, err := newWriter(writerArgs{
 		cfg:              c.conf,
 		pCfg:             topicConfig,
 		producerProvider: c.producerProvider,
-		marshaler:        marshaler,
+		marshaler:        topicConfig.Marshaler,
 		l:                c.logger,
 		t:                getTracer(c.tp),
 		p:                c.p,
@@ -164,9 +158,31 @@ func getTracer(tp trace.TracerProvider) trace.Tracer {
 	if tp == nil {
 		return nil
 	}
-	return tp.Tracer(instrumentationName, trace.WithInstrumentationVersion("v1.0.0"))
+	return tp.Tracer(instrumentationName)
 }
 
 func getWriterKey(cfg ProducerTopicConfig) string {
 	return cfg.ClientID + "-" + cfg.Topic
+}
+
+var _ ClientProvider = (*FakeClient)(nil)
+
+// FakeClient is a convenience ClientProvider for testing.
+// It allows the specification of your own Reader/Writer while implementing the `ClientProvider` interface,
+// which makes it compatible with a work factory.
+type FakeClient struct {
+	R Reader
+	W Writer
+}
+
+func (f FakeClient) Reader(_ context.Context, _ ConsumerTopicConfig, _ ...ReaderOption) (Reader, error) {
+	return f.R, nil
+}
+
+func (f FakeClient) Writer(_ context.Context, _ ProducerTopicConfig, _ ...WriterOption) (Writer, error) {
+	return f.W, nil
+}
+
+func (f FakeClient) Close() error {
+	return nil
 }

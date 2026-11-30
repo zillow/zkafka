@@ -14,8 +14,8 @@ var (
 )
 
 type writer interface {
-	Write(ctx context.Context, value any, opts ...zkafka.WriteOption) (zkafka.Response, error)
-	WriteKey(ctx context.Context, key string, value any, opts ...zkafka.WriteOption) (zkafka.Response, error)
-	WriteRaw(ctx context.Context, key *string, value []byte, opts ...zkafka.WriteOption) (zkafka.Response, error)
+	Write(ctx context.Context, value any, opts ...func(*zkafka.WriteOption)) (zkafka.Response, error)
+	WriteKey(ctx context.Context, key string, value any, opts ...func(*zkafka.WriteOption)) (zkafka.Response, error)
+	WriteRaw(ctx context.Context, key *string, value []byte, opts ...func(*zkafka.WriteOption)) (zkafka.Response, error)
 	Close()
 }

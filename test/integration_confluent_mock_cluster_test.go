@@ -48,9 +48,9 @@ func Test_MockCluster_CircuitBreakerLifecycleHooksInvoked(t *testing.T) {
 	// Seed the topic with enough messages to drive consecutive failures and at
 	// least one success once the breaker re-opens to half-open.
 	writer, err := client.Writer(t.Context(), zkafka.ProducerTopicConfig{
-		ClientID:         clientID + "-writer",
-		Topic:            topic,
-		MarshalerFactory: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
+		ClientID:  clientID + "-writer",
+		Topic:     topic,
+		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
 	})
 	require.NoError(t, err)
 	for i := range 20 {
@@ -76,10 +76,10 @@ func Test_MockCluster_CircuitBreakerLifecycleHooksInvoked(t *testing.T) {
 	wf := zkafka.NewWorkFactory(client, zkafka.WithLogger(l))
 	w := wf.Create(
 		zkafka.ConsumerTopicConfig{
-			ClientID:         clientID + "-reader",
-			Topic:            topic,
-			GroupID:          groupID,
-			MarshalerFactory: zkafka.KMarshalerShim{F: zkafka.JSONMarshaler{}},
+			ClientID:  clientID + "-reader",
+			Topic:     topic,
+			GroupID:   groupID,
+			Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
 			AdditionalProps: map[string]any{
 				"auto.offset.reset": "earliest",
 			},

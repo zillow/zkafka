@@ -74,8 +74,9 @@ type ConsumerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Marshaler defaults to json if not defined
-	MarshalerFactory KMarshalerFactory
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromCodec(JSONCodec{}).
+	// Use FromCodec to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	Marshaler Marshaler
 
 	// Enable kafka transaction, default to false
 	Transaction bool
@@ -154,8 +155,9 @@ type ProducerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Marshaler defaults to json if not defined
-	MarshalerFactory KMarshalerFactory
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromCodec(JSONCodec{}).
+	// Use FromCodec to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	Marshaler Marshaler
 
 	// Enable kafka transaction, default to false
 	Transaction bool
@@ -189,9 +191,8 @@ func getDefaultConsumerTopicConfig(topicConfig *ConsumerTopicConfig) error {
 		return &permError{e: errors.New("invalid config, no topics specified")}
 	}
 
-	if topicConfig.MarshalerFactory == nil {
-		// default to json marshaler
-		topicConfig.MarshalerFactory = KMarshalerShim{F: JSONMarshaler{}}
+	if topicConfig.Marshaler == nil {
+		topicConfig.Marshaler = defaultMarshaler()
 	}
 
 	const defaultProcessTimeoutMillis = 60 * 1000
@@ -226,9 +227,8 @@ func getDefaultProducerTopicConfig(topicConfig *ProducerTopicConfig) error {
 		topicConfig.NagleDisable = new(true)
 	}
 
-	if topicConfig.MarshalerFactory == nil {
-		// default to json marshaler
-		topicConfig.MarshalerFactory = KMarshalerShim{F: JSONMarshaler{}}
+	if topicConfig.Marshaler == nil {
+		topicConfig.Marshaler = defaultMarshaler()
 	}
 
 	return nil

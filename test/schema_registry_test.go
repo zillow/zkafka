@@ -17,6 +17,7 @@ import (
 	avro1x "github.com/zillow/zkafka/v3/test/evolution/avro1x"
 	"github.com/zillow/zkafka/v3/test/evolution/json1"
 	"github.com/zillow/zkafka/v3/test/evolution/proto1"
+	"github.com/zillow/zkafka/v3/zkafkasr"
 )
 
 //go:embed evolution/schema_1.avsc
@@ -46,9 +47,9 @@ func Test_SchemaRegistry_AutoRegisterSchemasFalse_WillNotWriteMessage(t *testing
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: false,
 				Schema:              dummyEventSchema1,
 			},
@@ -68,47 +69,24 @@ func Test_SchemaRegistry_AutoRegisterSchemasFalse_WillNotWriteMessage(t *testing
 	require.ErrorContains(t, err, "failed to get avro schema by id")
 }
 
-// Its possible not specify a schema for your producer.
-// In this case, the underlying lib does
-
+// An avro writer needs a schema: auto registration registers the configured schema, it can't infer one from
+// the Go type. The constructor rejects the config, so no broker is needed to see it.
 func Test_SchemaRegistry_Avro_AutoRegisterSchemas_RequiresSchemaSpecification(t *testing.T) {
-	defer recoverThenFail(t)
-	checkShouldSkipTest(t, enableKafkaBrokerTest)
-
-	ctx := context.Background()
-	topic := "integration-test-topic-2" + uuid.NewString()
-	bootstrapServer := getBootstrap()
-
-	createTopic(t, bootstrapServer, topic, 1)
-	t.Logf("Created topic: %s", topic)
-
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
-	defer func() { require.NoError(t, client.Close()) }()
-
-	t.Log("Created writer with auto registered schemas")
-	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
-		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
-		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
-			URL: "mock://",
-			Serialization: zkafka.SerializationConfig{
-				AutoRegisterSchemas: true,
-				// don't specify schema uses implicit handling
-				Schema: "",
-			},
-		}),
-	})
-	require.NoError(t, err)
-
-	id := uuid.NewString()
-
-	evt1 := avro1.Event{
-		ID:                     id,
-		DeliveredAtDateTimeUtc: time.Now().UTC().Truncate(time.Millisecond),
-		EventType:              "listingCreated",
+	// arrange
+	cfg := zkafkasr.Config{
+		URL: "mock://",
+		Serialization: zkafkasr.SerializationConfig{
+			AutoRegisterSchemas: true,
+			Schema:              "",
+		},
 	}
-	_, err = writer1.Write(ctx, evt1)
-	require.ErrorContains(t, err, "avro schema is required for schema registry formatter")
+
+	// act
+	m, err := zkafkasr.NewAvroMarshaler(cfg)
+
+	// assert
+	require.Nil(t, m)
+	require.ErrorContains(t, err, "requires Serialization.Schema, Deserialization.Schema or both")
 }
 
 // Test_SchemaNotRegistered_ResultsInWorkerDecodeError demonstrates the behavior when a worker reads
@@ -137,9 +115,9 @@ func Test_SchemaNotRegistered_ResultsInWorkerDecodeError(t *testing.T) {
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				Schema: dummyEventSchema1,
 			},
 		}),
@@ -160,9 +138,9 @@ func Test_SchemaNotRegistered_ResultsInWorkerDecodeError(t *testing.T) {
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL: "mock://",
-			Deserialization: zkafka.DeserializationConfig{
+			Deserialization: zkafkasr.DeserializationConfig{
 				Schema: dummyEventSchema1,
 			},
 		}),
@@ -206,10 +184,10 @@ func Test_SchemaRegistry_Avro_SubjectNameSpecification(t *testing.T) {
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL:         "mock://",
 			SubjectName: subjName,
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				Schema:              dummyEventSchema1,
 			},
@@ -232,10 +210,10 @@ func Test_SchemaRegistry_Avro_SubjectNameSpecification(t *testing.T) {
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
 			URL:         "mock://",
 			SubjectName: subjName,
-			Deserialization: zkafka.DeserializationConfig{
+			Deserialization: zkafkasr.DeserializationConfig{
 				Schema: dummyEventSchema1,
 			},
 		}),
@@ -282,10 +260,10 @@ func Test_SchemaRegistry_Proto_SubjectNameSpecification(t *testing.T) {
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL:         "mock://",
 			SubjectName: subjName,
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				Schema:              dummyEventSchema1,
 			},
@@ -306,10 +284,10 @@ func Test_SchemaRegistry_Proto_SubjectNameSpecification(t *testing.T) {
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewProtoSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newProtoMarshaler(t, zkafkasr.Config{
 			URL:         "mock://",
 			SubjectName: subjName,
-			Deserialization: zkafka.DeserializationConfig{
+			Deserialization: zkafkasr.DeserializationConfig{
 				Schema: dummyEventSchema1,
 			},
 		}),
@@ -356,10 +334,10 @@ func Test_SchemaRegistry_Json_SubjectNameSpecification(t *testing.T) {
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL:         "mock://",
 			SubjectName: subjName,
-			Serialization: zkafka.SerializationConfig{
+			Serialization: zkafkasr.SerializationConfig{
 				AutoRegisterSchemas: true,
 				Schema:              dummyEventSchema1,
 			},
@@ -380,10 +358,10 @@ func Test_SchemaRegistry_Json_SubjectNameSpecification(t *testing.T) {
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID: fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		MarshalerFactory: zkafka.NewJsonSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
+		Marshaler: newJSONMarshaler(t, zkafkasr.Config{
 			URL:         "mock://",
 			SubjectName: subjName,
-			Deserialization: zkafka.DeserializationConfig{
+			Deserialization: zkafkasr.DeserializationConfig{
 				Schema: dummyEventSchema1,
 			},
 		}),

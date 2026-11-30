@@ -38,7 +38,7 @@ func main() {
 		// The marshaler is registered internally to the `zkafka.Message` and used when calling `msg.Decode()`
 		// string marshaler can be used for both binary and pure strings encoded in the value field of the kafka message. Other options include
 		// json, proto, avro, etc.
-		MarshalerFactory: zkafka.KMarshalerShim{F: zfmtjson.Formatter{}},
+		Marshaler: zkafka.FromCodec(zfmtjson.Formatter{}),
 		AdditionalProps: map[string]any{
 			// only important the first time a consumer group connects. Subsequent connections will start
 			// consuming messages
@@ -79,7 +79,7 @@ func (p Processor) Process(_ context.Context, msg *zkafka.Message) error {
 	// optionally, if you don't want to use the configured marshaler at all, access the kafka message payload bytes directly.
 	// The commented out block shows accessing the byte array. In this case we're stringifying the bytes, but this could be json unmarshaled,
 	// proto unmarshaled etc., depending on the expected payload
-	// data := msg.Value()
+	// data := msg.Value
 	// str := string(data)
 
 	log.Printf(" offset: %d, partition: %d. event.Name: %s, event.Age %d\n", msg.Offset, msg.Partition, event.Name, event.Age)

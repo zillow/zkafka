@@ -25,7 +25,7 @@ func TestReader_Read_NilReturn(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
 		ReadTimeoutMillis:    new(1000),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -60,27 +60,24 @@ func TestReader_Read(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
 		ReadTimeoutMillis:    new(1000),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
 	}.NewConsumer
-	marshaler, err := topicConfig.MarshalerFactory.GetMarshaler()
-	require.NoError(t, err)
-
 	args := readerArgs{
 		cfg: Config{BootstrapServers: []string{"localhost:9092"}}, cCfg: topicConfig,
 		consumerProvider: m,
 		l:                &NoopLogger{},
-		marshaler:        marshaler,
+		marshaler:        topicConfig.Marshaler,
 	}
 	r, err := newReader(args)
 	require.NoError(t, err)
 
 	got, err := r.Read(context.TODO())
 	require.NoError(t, err)
-	require.NotNil(t, got.marshaler, "message should have marshaler")
-	require.NotEmpty(t, string(got.value), "expect a non-empty value on call to read")
+	require.NotNil(t, got.Marshaler, "message should have marshaler")
+	require.NotEmpty(t, string(got.Value), "expect a non-empty value on call to read")
 }
 
 func TestReader_Read_Error(t *testing.T) {
@@ -106,7 +103,7 @@ func TestReader_Read_Error(t *testing.T) {
 				Topic:                "topic",
 				AutoCommitIntervalMs: new(10),
 				ReadTimeoutMillis:    new(10),
-				MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+				Marshaler:            FromCodec(stringFormatter{}),
 			}
 			m := mockConfluentConsumerProvider{
 				c: mockConsumer,
@@ -144,7 +141,7 @@ func TestReader_Read_TimeoutError(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		Topic:                "topic",
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 		ReadTimeoutMillis:    new(1000),
 	}
 	m := mockConfluentConsumerProvider{
@@ -172,7 +169,7 @@ func TestReader_Read_SubscriberError(t *testing.T) {
 	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Return(errors.New("subscriber error")).Times(1)
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -199,7 +196,7 @@ func TestReader_Read_CloseError(t *testing.T) {
 	l := mockLogger{}
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -226,7 +223,7 @@ func TestReader_ReadWhenConnectionIsClosed(t *testing.T) {
 
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -279,7 +276,7 @@ func Test_newReader(t *testing.T) {
 				conf:            Config{BootstrapServers: []string{"localhost:9092"}},
 				consumeProvider: defaultConfluentConsumerProvider{}.NewConsumer,
 				topicConfig: ConsumerTopicConfig{
-					MarshalerFactory: KMarshalerShim{F: stringFormatter{}},
+					Marshaler: FromCodec(stringFormatter{}),
 				},
 			},
 			wantErr: false,
@@ -323,7 +320,7 @@ func Test_ProcessMessage(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		GroupID:              "test-group",
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mock_confluent.NewMockKafkaConsumer(ctrl),
@@ -363,7 +360,7 @@ func Test_ProcessMultipleMessagesFromDifferentTopics_UpdatesInternalStateProperl
 	topicConfig := ConsumerTopicConfig{
 		GroupID:              "test-group",
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mock_confluent.NewMockKafkaConsumer(ctrl),
@@ -398,7 +395,7 @@ func Test_ProcessMessage_StoreOffsetError(t *testing.T) {
 		GroupID:              "test-group",
 		Topic:                "test-topic",
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 
 	dupMessage := kafka.Message{
@@ -448,7 +445,7 @@ func Test_ProcessMessage_SetError(t *testing.T) {
 		GroupID:              "test-group",
 		Topic:                "topic",
 		AutoCommitIntervalMs: new(10),
-		MarshalerFactory:     KMarshalerShim{F: stringFormatter{}},
+		Marshaler:            FromCodec(stringFormatter{}),
 	}
 
 	dupMessage := kafka.Message{

@@ -9,7 +9,7 @@
 
 `go get -u github.com/zillow/zkafka/v3`
 
-Upgrading from v2? Formatter selection changed in 3.0.0; see the migration table in [changelog.md](changelog.md).
+Upgrading from v2? Marshaler selection, schema registry support, `Message` and write options changed in 3.0.0; see the migration notes in [changelog.md](changelog.md).
 
 ## About
 
@@ -272,55 +272,90 @@ special processing of these messages.
 
 ### Marshalers
 
-Every reader and writer owns a marshaler which converts between Go values and the bytes of the Kafka
-message value. It is chosen in code through the `MarshalerFactory` field of `ProducerTopicConfig` /
-`ConsumerTopicConfig`. When the field is nil, `zkafka.JSONMarshaler` (`encoding/json`) is used.
+Every reader and writer owns a `zkafka.Marshaler`, which converts between Go values and the bytes of the Kafka
+message value. It is set in code through the `Marshaler` field of `ProducerTopicConfig` / `ConsumerTopicConfig`.
+When the field is nil, `zkafka.FromCodec(zkafka.JSONCodec{})` (`encoding/json`) is used.
 
-zkafka itself carries no serialization dependency beyond the standard library. Any type with
+A `Marshaler` receives the topic with each value, which schema registry marshalers need. Most formatters don't,
+and implement the simpler `zkafka.Codec` instead:
 
 ```go
 Marshal(v any) ([]byte, error)
 Unmarshal(b []byte, v any) error
 ```
 
-satisfies `zkafka.Marshaler` and can be wired in with `zkafka.KMarshalerShim`. The formatters in
-[zfmt](https://github.com/zillow/zfmt) (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`) all fit, as does
-anything you write yourself:
+`zkafka.FromCodec` adapts a `Codec` to a `Marshaler`. The formatters in [zfmt](https://github.com/zillow/zfmt)
+(`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`) are all codecs, as is anything you write with those two methods:
 
 ```go
 import "github.com/zillow/zfmt/zfmtproto"
 
 pcfg := zkafka.ProducerTopicConfig{
-   ClientID:         "myclientid",
-   Topic:            "mytopic",
-   MarshalerFactory: zkafka.KMarshalerShim{F: zfmtproto.RawFormatter{}},
+   ClientID:  "myclientid",
+   Topic:     "mytopic",
+   Marshaler: zkafka.FromCodec(zfmtproto.RawFormatter{}),
 }
 ```
 
-`KMarshalerShim` is also a `KMarshaler`, so the same value can override the config for a single reader or
-writer via `RMarshalerOption` / `WMarshalerOption`.
+`RMarshalerOption` / `WMarshalerOption` override the configured marshaler for a single reader or writer, and
+`RCodecOption` / `WCodecOption` do the same for a plain codec.
 
-#### SchemaRegistry Support
+The `zkafka` package itself imports no serialization library beyond `encoding/json`, so a service that only sends
+JSON doesn't link protobuf or avro. Schema registry support lives in the `zkafkasr` package, which pulls those in
+only for services that import it.
 
-zkafka ships marshalers that speak to Confluent schema registry, prefixing each payload with the registered
-schema ID: `NewAvroSchemaRegistryMarshalerFactory`, `NewProtoSchemaRegistryMarshalerFactory` and
-`NewJsonSchemaRegistryMarshalerFactory`. Each takes a `SchemaRegistryConfig` (registry URL plus
-serialization / deserialization settings such as the schema and auto-registration) and creates the registry
-client when the reader or writer is built:
+#### Schema Registry Support
+
+Package `github.com/zillow/zkafka/v3/zkafkasr` provides marshalers that speak to Confluent schema registry,
+prefixing each payload with the registered schema ID: `zkafkasr.NewAvroMarshaler`, `zkafkasr.NewProtoMarshaler`
+and `zkafkasr.NewJSONMarshaler`. Each takes a `zkafkasr.Config` and returns an error for an invalid one, such as a
+missing URL or an avro schema that doesn't parse, so misconfiguration surfaces at startup:
 
 ```go
+import "github.com/zillow/zkafka/v3/zkafkasr"
+
+marshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
+   URL:             "http://localhost:8081",
+   Deserialization: zkafkasr.DeserializationConfig{Schema: eventSchema},
+})
+if err != nil {
+   return err
+}
 ccfg := zkafka.ConsumerTopicConfig{
-   ClientID: "myclientid",
-   GroupID:  "mygroup",
-   Topic:    "mytopic",
-   MarshalerFactory: zkafka.NewAvroSchemaRegistryMarshalerFactory(zkafka.SchemaRegistryConfig{
-      URL:             "http://localhost:8081",
-      Deserialization: zkafka.DeserializationConfig{Schema: eventSchema},
-   }),
+   ClientID:  "myclientid",
+   GroupID:   "mygroup",
+   Topic:     "mytopic",
+   Marshaler: marshaler,
 }
 ```
 
+Each marshaler creates its own registry client for `URL` unless `Config.Client` is set. Set it to share one
+`schemaregistry.Client`, and its schema and ID caches, across the marshalers of several topics.
+
+The avro marshaler writes with `Serialization.Schema` and reads into `Deserialization.Schema`, resolving each
+message's writer schema against it so compatible schema evolution works. It encodes with
+[confluent-avro-go](https://github.com/confluentinc/confluent-avro-go), so Go types should carry `avro` struct
+tags; types generated by its `avrogen` work best. The protobuf and JSON schema marshalers derive the schema from the
+Go type and ignore the `Schema` fields.
+
 `example/producer_avro` and `example/worker_avro` demonstrate the full configuration.
+
+### Testing
+
+`zkafka.Message` has public fields, so tests build messages directly. `Decode` uses the message's `Marshaler`, or
+JSON when it is nil, and `Done` calls `DoneFunc` when it is set:
+
+```go
+msg := &zkafka.Message{
+   Key:   new("order-1"),
+   Topic: "orders",
+   Value: []byte(`{"id":"order-1"}`),
+}
+```
+
+`zkafka.FakeClient` implements `ClientProvider` around your own `Reader` and `Writer`, for use with a work factory.
+`Writer` implementations, such as an in-memory fake, can read the options a caller passed with
+`zkafka.NewWriteOption(opts...)`, whose fields (for example `Headers`) are exported.
 
 ### Consumer/Producer Configuration
 

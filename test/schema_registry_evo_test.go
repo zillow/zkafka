@@ -54,7 +54,7 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_BackwardCompatibleSchemasC
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")
@@ -173,7 +173,7 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_OldProducerCanBeConsumedBy
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")
@@ -259,7 +259,7 @@ func Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_NewProducerCanBeConsumedBy
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")
@@ -346,7 +346,7 @@ func Test_SchemaRegistryReal_Proto_AutoRegisterSchemas_BackwardCompatibleSchemas
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")
@@ -455,7 +455,7 @@ func Test_SchemaRegistryReal_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasC
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")
@@ -562,7 +562,7 @@ func Test_SchemaRegistry_Proto_AutoRegisterSchemas_BackwardCompatibleSchemasCanB
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")
@@ -669,7 +669,7 @@ func Test_SchemaRegistry_JSON_AutoRegisterSchemas_BackwardCompatibleSchemasCanBe
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")

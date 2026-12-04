@@ -62,7 +62,7 @@ type Work struct {
 	// poolSize is how many goroutines can process messages simultaneously.
 	// It defines the worker pool size.
 	// default is 1.
-	// Use Speedup to control this option
+	// Use WithSpeedup to control this option.
 	poolSize *uint16
 
 	messageBuffer chan struct{}
@@ -77,13 +77,13 @@ type Work struct {
 	cb *gobreaker.TwoStepCircuitBreaker[any]
 
 	// Number of consecutive failures allowed before opening the circuit.
-	// Use CircuitBreakAfter to control
+	// Set via WorkSettings.CircuitBreakAfter.
 	cbAfter *uint32
 
-	// Duration for which a circuit is open. Use CircuitBreakFor to control
+	// Duration for which a circuit is open. Set via WorkSettings.CircuitBreakFor.
 	cbFor *time.Duration
 
-	// Disable circuit breaking. Use WithDisableCircuitBreaker to control
+	// Disable circuit breaking. Use WithDisableCircuitBreaker to control.
 	disableCb bool
 
 	// Busy loop breaker. When circuit breaker circuit is open, instead of consuming cpu in a busy loop
@@ -644,17 +644,24 @@ func NewWorkFactory(
 	kafkaProvider ClientProvider,
 	options ...WorkFactoryOption,
 ) WorkFactory {
-	factory := WorkFactory{
-		kafkaProvider: kafkaProvider,
-		logger:        NoopLogger{},
+	s := WorkFactorySettings{
+		Logger: NoopLogger{},
 	}
-
 	for _, option := range options {
 		if option != nil {
-			option.apply(&factory)
+			option(&s)
 		}
 	}
-	return factory
+	if s.Logger == nil {
+		s.Logger = NoopLogger{}
+	}
+	return WorkFactory{
+		kafkaProvider: kafkaProvider,
+		logger:        s.Logger,
+		tp:            s.TracerProvider,
+		p:             s.TextMapPropagator,
+		lifecycle:     s.LifecycleHooks,
+	}
 }
 
 // CreateWithFunc creates a new Work instance, but allows for the processor to be specified as a callback function
@@ -665,26 +672,50 @@ func (f WorkFactory) CreateWithFunc(topicConfig ConsumerTopicConfig, p func(_ co
 
 // Create creates a new Work instance.
 func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor, options ...WorkOption) *Work {
-	work := &Work{
-		topicConfig:   topicConfig,
-		kafkaProvider: f.kafkaProvider,
-		processor:     processor,
-		logger:        f.logger,
-		lifecycle:     f.lifecycle,
-		tracer:        getTracer(f.tp),
-		p:             f.p,
+	s := WorkSettings{
+		LifecycleHooks:    f.lifecycle,
+		TextMapPropagator: f.p,
 	}
-
 	if topicConfig.DeadLetterTopicConfig != nil {
 		cfg := *topicConfig.DeadLetterTopicConfig
 		if cfg.ClientID == "" {
 			cfg.ClientID = topicConfig.ClientID
 		}
-		options = append(options, WithDeadLetterTopic(cfg))
+		s.DeadLetter = &DeadLetterSettings{Topic: cfg}
+	}
+	for _, option := range options {
+		if option != nil {
+			option(&s)
+		}
 	}
 
-	for _, option := range options {
-		option.apply(work)
+	work := &Work{
+		topicConfig:   topicConfig,
+		kafkaProvider: f.kafkaProvider,
+		processor:     processor,
+		logger:        f.logger,
+		lifecycle:     s.LifecycleHooks,
+		tracer:        getTracer(f.tp),
+		p:             s.TextMapPropagator,
+		disableCb:     s.DisableCircuitBreaker,
+		blb:           busyLoopBreaker{disabled: s.DisableBusyLoopBreaker},
+	}
+	if s.Speedup > 0 {
+		work.poolSize = new(s.Speedup)
+	}
+	if s.CircuitBreakAfter > 0 {
+		work.cbAfter = new(s.CircuitBreakAfter)
+	}
+	if s.CircuitBreakFor > 0 {
+		work.cbFor = new(s.CircuitBreakFor)
+	}
+	for _, onDone := range s.OnDones {
+		if onDone != nil {
+			work.onDones = append(work.onDones, onDone)
+		}
+	}
+	if s.DeadLetter != nil {
+		work.onDones = append(work.onDones, newDLTOnDone(work, *s.DeadLetter))
 	}
 
 	poolSize := work.getPoolSize()

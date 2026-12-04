@@ -133,8 +133,10 @@ func TestWork_Run_CircuitBreakerOpensOnReadError(t *testing.T) {
 	w := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&fakeProcessor{},
-		zkafka.CircuitBreakAfter(1), // Circuit breaks after 1 error.
-		zkafka.CircuitBreakFor(50*time.Millisecond),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 1 // Circuit breaks after 1 error.
+			s.CircuitBreakFor = 50 * time.Millisecond
+		},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 			l.Warnw(ctx, "Fan out callback called")
 			cnt.Add(1)
@@ -187,9 +189,11 @@ func TestWork_Run_CircuitBreaksOnProcessError(t *testing.T) {
 	w := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		kproc,
-		zkafka.CircuitBreakAfter(1), // Circuit breaks after 1 error.
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 1 // Circuit breaks after 1 error.
+			s.CircuitBreakFor = 50 * time.Millisecond
+		},
 		zkafka.WithDisableCircuitBreaker(false),
-		zkafka.CircuitBreakFor(50*time.Millisecond),
 		zkafka.WithOnDone(func(ctx context.Context, message *zkafka.Message, err error) {
 			cnt.Add(1)
 		}),
@@ -246,8 +250,10 @@ func TestWork_Run_DoNotSkipCircuitBreak(t *testing.T) {
 	w := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		kproc,
-		zkafka.CircuitBreakAfter(1), // Circuit breaks after 1 error.
-		zkafka.CircuitBreakFor(50*time.Millisecond),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 1 // Circuit breaks after 1 error.
+			s.CircuitBreakFor = 50 * time.Millisecond
+		},
 		zkafka.WithOnDone(func(ctx context.Context, _ *zkafka.Message, _ error) {
 			cnt.Add(1)
 		}),
@@ -304,8 +310,10 @@ func TestWork_Run_DoSkipCircuitBreak(t *testing.T) {
 	w := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&kproc,
-		zkafka.CircuitBreakAfter(1), // Circuit breaks after 1 error.
-		zkafka.CircuitBreakFor(50*time.Millisecond),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 1 // Circuit breaks after 1 error.
+			s.CircuitBreakFor = 50 * time.Millisecond
+		},
 		zkafka.WithOnDone(func(ctx context.Context, _ *zkafka.Message, _ error) {
 			cnt.Add(1)
 		}),
@@ -359,8 +367,10 @@ func TestWork_Run_CircuitBreaksOnProcessPanicInsideProcessorGoRoutine(t *testing
 	w := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		kproc,
-		zkafka.CircuitBreakAfter(1), // Circuit breaks after 1 error.
-		zkafka.CircuitBreakFor(50*time.Millisecond),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 1 // Circuit breaks after 1 error.
+			s.CircuitBreakFor = 50 * time.Millisecond
+		},
 		zkafka.WithOnDone(func(ctx context.Context, _ *zkafka.Message, _ error) {
 			cnt.Add(1)
 		}),
@@ -492,7 +502,7 @@ func TestWork_Run_SpedUpIsFaster(t *testing.T) {
 		workerSpedUp := kwf.Create(
 			zkafka.ConsumerTopicConfig{Topic: topicName},
 			&fast,
-			zkafka.Speedup(10),
+			zkafka.WithSpeedup(10),
 		)
 
 		ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -985,7 +995,7 @@ func TestWork_WithDeadLetterTopic_FailedToWriteToDLTDoesntPauseProcessing(t *tes
 			},
 		},
 		&processor,
-		zkafka.DisableCircuitBreaker(),
+		zkafka.WithDisableCircuitBreaker(true),
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1155,7 +1165,7 @@ func TestWork_Run_WritesMetrics(t *testing.T) {
 		numCalls: map[string]int{},
 	}
 	lh := NewFakeLifecycleHooks(&lhMtx, &lhState)
-	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithWorkLifecycleHooks(lh))
+	kwf := zkafka.NewWorkFactory(kcp, func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = lh })
 
 	onDoneCount := atomic.Int64{}
 
@@ -1214,7 +1224,7 @@ func TestWork_LifecycleHooksCalledForEachItem_Reader(t *testing.T) {
 		numCalls: map[string]int{},
 	}
 	lm := NewFakeLifecycleHooks(&lhMtx, &lhState)
-	wf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l), zkafka.WithWorkLifecycleHooks(lm))
+	wf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l), func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = lm })
 	p := fakeProcessor{}
 
 	var numProcessedItems int32
@@ -1278,7 +1288,7 @@ func TestWork_LifecycleHooksPostReadCanUpdateContext(t *testing.T) {
 	lm.PostRead = func(ctx context.Context, meta zkafka.LifecyclePostReadMeta) (context.Context, error) {
 		return context.WithValue(ctx, "stewy", "hello"), nil
 	}
-	wf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l), zkafka.WithWorkLifecycleHooks(lm))
+	wf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l), func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = lm })
 	var capturedContext context.Context
 	p := fakeProcessor{
 		process: func(ctx context.Context, message *zkafka.Message) error {
@@ -1337,7 +1347,7 @@ func TestWork_LifecycleHooksPostReadErrorDoesntHaltProcessing(t *testing.T) {
 	lm.PostRead = func(ctx context.Context, meta zkafka.LifecyclePostReadMeta) (context.Context, error) {
 		return ctx, errors.New("post read hook error")
 	}
-	wf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l), zkafka.WithWorkLifecycleHooks(lm))
+	wf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l), func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = lm })
 	p := fakeProcessor{
 		process: func(ctx context.Context, message *zkafka.Message) error {
 			return nil
@@ -1394,7 +1404,7 @@ func TestWork_LifecycleHooksCalledForEachItem(t *testing.T) {
 		numCalls: map[string]int{},
 	}
 	lh := NewFakeLifecycleHooks(&lhMtx, &lhState)
-	wf := zkafka.NewWorkFactory(qp, zkafka.WithLogger(l), zkafka.WithWorkLifecycleHooks(lh))
+	wf := zkafka.NewWorkFactory(qp, zkafka.WithLogger(l), func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = lh })
 	p := fakeProcessor{}
 
 	var numProcessedItems int32
@@ -1511,12 +1521,14 @@ func TestWork_CircuitBreaker_WithoutBusyLoopBreaker_DoesNotWaitsForCircuitToOpen
 				return errors.New("an error occurred during processing")
 			},
 		},
-		zkafka.WithDisableBusyLoopBreaker(true),
+		func(s *zkafka.WorkSettings) {
+			s.DisableBusyLoopBreaker = true
+			s.CircuitBreakAfter = 1
+			s.CircuitBreakFor = 10 * time.Second
+		},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 			fanOutCount.Add(1)
 		}}),
-		zkafka.CircuitBreakAfter(1),
-		zkafka.CircuitBreakFor(10*time.Second),
 	)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1571,8 +1583,10 @@ func TestWork_CircuitBreaker_WaitsForCircuitToOpen(t *testing.T) {
 				return errors.New("an error occurred during processing")
 			},
 		},
-		zkafka.CircuitBreakAfter(1),
-		zkafka.CircuitBreakFor(circuitBreakDuration),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 1
+			s.CircuitBreakFor = circuitBreakDuration
+		},
 	)
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -1633,10 +1647,12 @@ func TestWork_DontDeadlockWhenCircuitBreakerIsInHalfOpen(t *testing.T) {
 	fanOutCount := atomic.Int64{}
 	w := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName},
 		&p,
-		// go into half state almost immediately after processing the message.
-		zkafka.CircuitBreakFor(time.Microsecond),
-		// update so we enter open state immediately once one processing error occurs
-		zkafka.CircuitBreakAfter(1),
+		func(s *zkafka.WorkSettings) {
+			// go into half state almost immediately after processing the message.
+			s.CircuitBreakFor = time.Microsecond
+			// update so we enter open state immediately once one processing error occurs
+			s.CircuitBreakAfter = 1
+		},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 			time.Sleep(time.Millisecond * 100)
 			fanOutCount.Add(1)
@@ -1805,7 +1821,7 @@ func Test_MsgOrderingIsMaintainedPerKeyWithAnyNumberOfVirtualPartitions(t *testi
 			},
 		},
 		&processor,
-		zkafka.Speedup(10),
+		zkafka.WithSpeedup(10),
 	)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1879,7 +1895,7 @@ func TestWork_LifecycleHookReaderPanicIsHandledAndMessagingProceeds(t *testing.T
 		qp := zkafka_mocks.NewMockClientProvider(ctrl)
 		qp.EXPECT().Reader(gomock.Any(), gomock.Any()).Times(1).Return(qr, nil)
 
-		wf := zkafka.NewWorkFactory(qp, zkafka.WithLogger(l), zkafka.WithWorkLifecycleHooks(hooks))
+		wf := zkafka.NewWorkFactory(qp, zkafka.WithLogger(l), func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = hooks })
 
 		p := fakeProcessor{
 			process: func(ctx context.Context, message *zkafka.Message) error {
@@ -2015,9 +2031,11 @@ func BenchmarkWork_Run_CircuitBreaker_BusyLoopBreaker(b *testing.B) {
 				return errors.New("an error occurred during processing")
 			},
 		},
-		zkafka.Speedup(10),
-		zkafka.CircuitBreakAfter(100),
-		zkafka.CircuitBreakFor(30*time.Millisecond),
+		zkafka.WithSpeedup(10),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 100
+			s.CircuitBreakFor = 30 * time.Millisecond
+		},
 	)
 
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -2060,9 +2078,11 @@ func BenchmarkWork_Run_CircuitBreaker_DisableBusyLoopBreaker(b *testing.B) {
 				return errors.New("an error occurred during processing")
 			},
 		},
-		zkafka.Speedup(10),
-		zkafka.CircuitBreakAfter(100),
-		zkafka.CircuitBreakFor(30*time.Millisecond),
+		zkafka.WithSpeedup(10),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 100
+			s.CircuitBreakFor = 30 * time.Millisecond
+		},
 		zkafka.WithDisableCircuitBreaker(true),
 	)
 

@@ -1,84 +1,85 @@
 package zkafka
 
 import (
-	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Option is a function that modify the client configurations
-type Option func(*Client)
+// ClientSettings holds the configuration applied when constructing a Client.
+type ClientSettings struct {
+	Logger            Logger
+	TracerProvider    trace.TracerProvider
+	TextMapPropagator propagation.TextMapPropagator
+	KafkaGroupPrefix  string
+	LifecycleHooks    LifecycleHooks
+	ConsumerProvider  func(config map[string]any) (KafkaConsumer, error)
+	ProducerProvider  func(config map[string]any) (KafkaProducer, error)
+}
 
-// LoggerOption applies logger to the client and to all writers/readers which are created
+// Option configures a Client.
+type Option func(*ClientSettings)
+
+// WithClientLogger applies logger to the client and to all writers/readers which are created
 // after this call.
-func LoggerOption(logger Logger) Option {
-	return func(c *Client) {
+func WithClientLogger(logger Logger) Option {
+	return func(s *ClientSettings) {
 		if logger != nil {
-			c.logger = logger
+			s.Logger = logger
 		}
 	}
 }
 
-// WithClientTracerProviderOption applies an otel tracer provider to the client and to all writers/readers which are created
-func WithClientTracerProviderOption(tp trace.TracerProvider) Option {
-	return func(c *Client) {
+// WithClientTracerProvider applies an otel tracer provider to the client and to all writers/readers which are created.
+func WithClientTracerProvider(tp trace.TracerProvider) Option {
+	return func(s *ClientSettings) {
 		if tp != nil {
-			c.tp = tp
+			s.TracerProvider = tp
 		}
 	}
 }
 
-// WithClientTextMapPropagator applies an otel p to the client and to all writers/readers which are created
+// WithClientTextMapPropagator applies an otel text map propagator to the client and to all writers/readers which are created.
 func WithClientTextMapPropagator(p propagation.TextMapPropagator) Option {
-	return func(c *Client) {
-		c.p = p
+	return func(s *ClientSettings) {
+		s.TextMapPropagator = p
 	}
 }
 
-// KafkaGroupPrefixOption creates a groupPrefix which will be added to all client and producer groupID
-// strings if created after this option is added
-func KafkaGroupPrefixOption(prefix string) Option {
-	return func(c *Client) {
-		c.groupPrefix = prefix
+// WithKafkaGroupPrefix creates a groupPrefix which will be added to all consumer groupID
+// strings created by this client.
+func WithKafkaGroupPrefix(prefix string) Option {
+	return func(s *ClientSettings) {
+		s.KafkaGroupPrefix = prefix
 	}
 }
 
+// WithClientLifecycleHooks sets lifecycle hooks for readers and writers created by this client.
 func WithClientLifecycleHooks(h LifecycleHooks) Option {
-	return func(c *Client) {
-		c.lifecycle = h
+	return func(s *ClientSettings) {
+		s.LifecycleHooks = h
 	}
 }
 
 // WithConsumerProvider allows for the specification of a factory which is responsible for returning
 // a KafkaConsumer given a config map.
 func WithConsumerProvider(provider func(config map[string]any) (KafkaConsumer, error)) Option {
-	return func(c *Client) {
-		c.consumerProvider = func(kConfigMap kafka.ConfigMap) (KafkaConsumer, error) {
-			if provider == nil {
-				return nil, nil
-			}
-			configMap := map[string]any{}
-			for k, v := range kConfigMap {
-				configMap[k] = v
-			}
-			return provider(configMap)
+	return func(s *ClientSettings) {
+		if provider == nil {
+			s.ConsumerProvider = func(map[string]any) (KafkaConsumer, error) { return nil, nil }
+			return
 		}
+		s.ConsumerProvider = provider
 	}
 }
 
 // WithProducerProvider allows for the specification of a factory which is responsible for returning
 // a KafkaProducer given a config map.
 func WithProducerProvider(provider func(config map[string]any) (KafkaProducer, error)) Option {
-	return func(c *Client) {
-		c.producerProvider = func(kConfigMap kafka.ConfigMap) (KafkaProducer, error) {
-			if provider == nil {
-				return nil, nil
-			}
-			configMap := map[string]any{}
-			for k, v := range kConfigMap {
-				configMap[k] = v
-			}
-			return provider(configMap)
+	return func(s *ClientSettings) {
+		if provider == nil {
+			s.ProducerProvider = func(map[string]any) (KafkaProducer, error) { return nil, nil }
+			return
 		}
+		s.ProducerProvider = provider
 	}
 }

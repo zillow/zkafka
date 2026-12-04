@@ -39,7 +39,7 @@ func TestWriter_Write_LifecycleHooksCalled(t *testing.T) {
 	})
 
 	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}},
-		zkafka.LoggerOption(stdLogger{}),
+		zkafka.WithClientLogger(stdLogger{}),
 		zkafka.WithClientLifecycleHooks(lh),
 		zkafka.WithProducerProvider(func(config map[string]any) (zkafka.KafkaProducer, error) {
 			return mockProducer, nil

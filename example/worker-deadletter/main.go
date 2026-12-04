@@ -19,7 +19,7 @@ func main() {
 	client := zkafka.NewClient(zkafka.Config{
 		BootstrapServers: []string{"localhost:29092"},
 	},
-		zkafka.LoggerOption(stdLogger{}),
+		zkafka.WithClientLogger(stdLogger{}),
 	)
 	// It's important to close the client after consumption to gracefully leave the consumer group
 	// (this commits completed work, and informs the broker that this consumer is leaving the group which yields a faster rebalance)

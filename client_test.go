@@ -103,11 +103,11 @@ func TestClient_WithOptions(t *testing.T) {
 	}
 
 	c := NewClient(Config{},
-		LoggerOption(NoopLogger{}),
-		WithClientTracerProviderOption(tp),
+		WithClientLogger(NoopLogger{}),
+		WithClientTracerProvider(tp),
 		WithClientTextMapPropagator(p),
 		WithClientLifecycleHooks(hooks),
-		KafkaGroupPrefixOption("servicename"))
+		WithKafkaGroupPrefix("servicename"))
 
 	require.NotNil(t, c.logger, "WithLogger should set logger successfully")
 	require.Equal(t, tp, c.tp)

@@ -93,7 +93,9 @@ func TestWork_WithTextMapPropagator_CanOverrideFactoryPropagator(t *testing.T) {
 	w1 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{})
 	require.NotNil(t, w1.p)
 
-	w2 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{}, WithWorkTextMapPropagator(nil))
+	w2 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{}, func(s *WorkSettings) {
+		s.TextMapPropagator = nil
+	})
 	require.Nil(t, w2.p)
 }
 
@@ -215,7 +217,7 @@ func TestWork_ShouldCommitMessagesProperly(t *testing.T) {
 	// we need to be in a concurrent environment so that we can simulate work happening simultaneously and finishing in orders
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
-	work := wf.Create(ConsumerTopicConfig{}, &processor, Speedup(5), WithOnDone(func(ctx context.Context, m *Message, _ error) {
+	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(5), WithOnDone(func(ctx context.Context, m *Message, _ error) {
 		countMtx.Lock()
 		processCount += 1
 		msgTimeStamp = m.TimeStamp
@@ -348,7 +350,7 @@ func TestWork_CommitManagerIsEmptyAfterAllProcessingCompletes(t *testing.T) {
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
 	gopoolsize := 100
-	work := wf.Create(ConsumerTopicConfig{}, &processor, Speedup(uint16(gopoolsize)), WithOnDone(func(_ context.Context, _ *Message, _ error) {
+	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint16(gopoolsize)), WithOnDone(func(_ context.Context, _ *Message, _ error) {
 		countMtx.Lock()
 		processCount.Add(1)
 		countMtx.Unlock()
@@ -455,7 +457,7 @@ func TestWork_WithDoneWithContext(t *testing.T) {
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
 	gopoolsize := 100
-	work := wf.Create(ConsumerTopicConfig{}, &processor, Speedup(uint16(gopoolsize)), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
+	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint16(gopoolsize)), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
 		countMtx.Lock()
 		processCount.Add(1)
 		msgsSeen[derefKey(msg.Key)] = true // Mark this context as seen
@@ -737,7 +739,7 @@ func Fuzz_AnySpeedupInputAlwaysCreatesABufferedChannel(f *testing.F) {
 	f.Fuzz(func(t *testing.T, speedup uint16) {
 		wf := NewWorkFactory(FakeClient{})
 		p := timeDelayProcessor{}
-		w := wf.Create(ConsumerTopicConfig{}, &p, Speedup(speedup))
+		w := wf.Create(ConsumerTopicConfig{}, &p, WithSpeedup(speedup))
 		require.Greater(t, cap(w.messageBuffer), 0)
 	})
 }
@@ -804,3 +806,100 @@ func (p *fakeProcessor) Process(ctx context.Context, msg *Message) error {
 	}
 	return nil
 }
+
+func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
+	t.Run("caller option observes and can modify topicConfig DeadLetterTopicConfig", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		mockReader := &KReader{
+			tCommitMgr:  newTopicCommitMgr(),
+			consumer:    mock_confluent.NewMockKafkaConsumer(ctrl),
+			topicConfig: ConsumerTopicConfig{ReadTimeoutMillis: new(1)},
+			logger:      NoopLogger{},
+		}
+		var capturedWriterCfg ProducerTopicConfig
+		fakeClient := &recordingClient{
+			r: mockReader,
+			onWriter: func(cfg ProducerTopicConfig) {
+				capturedWriterCfg = cfg
+			},
+		}
+
+		var seenBeforeOverride *DeadLetterSettings
+		wf := NewWorkFactory(fakeClient)
+		work := wf.Create(
+			ConsumerTopicConfig{
+				ClientID: "c",
+				GroupID:  "g",
+				Topic:    "main-topic",
+				DeadLetterTopicConfig: &ProducerTopicConfig{
+					ClientID: "dlt-client",
+					Topic:    "orig-dlt",
+				},
+			},
+			&fakeProcessor{},
+			func(s *WorkSettings) {
+				if s.DeadLetter != nil {
+					cp := *s.DeadLetter
+					seenBeforeOverride = &cp
+					s.DeadLetter.Topic.Topic = "overridden-dlt"
+				}
+			},
+		)
+
+		require.NotNil(t, seenBeforeOverride)
+		require.Equal(t, "orig-dlt", seenBeforeOverride.Topic.Topic)
+		require.NotEmpty(t, work.onDones)
+
+		// Trigger the DLT onDone hook with an error so it lazily fetches the DLT writer.
+		work.onDones[len(work.onDones)-1](t.Context(), &Message{Value: []byte("bad")}, errors.New("boom"))
+		require.Equal(t, "overridden-dlt", capturedWriterCfg.Topic)
+	})
+
+	t.Run("caller option can clear seeded DeadLetter", func(t *testing.T) {
+		wf := NewWorkFactory(FakeClient{})
+		work := wf.Create(
+			ConsumerTopicConfig{
+				ClientID: "c",
+				GroupID:  "g",
+				Topic:    "main-topic",
+				DeadLetterTopicConfig: &ProducerTopicConfig{
+					ClientID: "dlt-client",
+					Topic:    "orig-dlt",
+				},
+			},
+			&fakeProcessor{},
+			func(s *WorkSettings) {
+				s.DeadLetter = nil
+			},
+		)
+		require.Empty(t, work.onDones)
+	})
+}
+
+func TestWork_WithDisableCircuitBreaker_BoolToggle(t *testing.T) {
+	wf := NewWorkFactory(FakeClient{})
+
+	wDisabled := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true))
+	require.True(t, wDisabled.disableCb)
+
+	wReenabled := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true), WithDisableCircuitBreaker(false))
+	require.False(t, wReenabled.disableCb)
+}
+
+type recordingClient struct {
+	r        Reader
+	onWriter func(ProducerTopicConfig)
+}
+
+func (c *recordingClient) Reader(_ context.Context, _ ConsumerTopicConfig, _ ...ReaderOption) (Reader, error) {
+	return c.r, nil
+}
+
+func (c *recordingClient) Writer(_ context.Context, cfg ProducerTopicConfig, _ ...WriterOption) (Writer, error) {
+	if c.onWriter != nil {
+		c.onWriter(cfg)
+	}
+	return nil, errors.New("not needed")
+}
+
+func (c *recordingClient) Close() error { return nil }

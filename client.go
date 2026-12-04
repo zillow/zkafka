@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -42,17 +43,49 @@ type Client struct {
 
 // NewClient instantiates a kafka client to get readers and writers
 func NewClient(conf Config, opts ...Option) *Client {
-	c := &Client{
-		conf:    conf,
-		readers: make(map[string]*KReader),
-		writers: make(map[string]*KWriter),
-		logger:  NoopLogger{},
+	s := ClientSettings{
+		Logger: NoopLogger{},
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&s)
+		}
+	}
+	if s.Logger == nil {
+		s.Logger = NoopLogger{}
+	}
 
+	c := &Client{
+		conf:             conf,
+		readers:          make(map[string]*KReader),
+		writers:          make(map[string]*KWriter),
+		logger:           s.Logger,
+		lifecycle:        s.LifecycleHooks,
+		groupPrefix:      s.KafkaGroupPrefix,
+		tp:               s.TracerProvider,
+		p:                s.TextMapPropagator,
 		producerProvider: defaultConfluentProducerProvider{}.NewProducer,
 		consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
 	}
-	for _, opt := range opts {
-		opt(c)
+	if s.ConsumerProvider != nil {
+		provider := s.ConsumerProvider
+		c.consumerProvider = func(kConfigMap kafka.ConfigMap) (KafkaConsumer, error) {
+			configMap := map[string]any{}
+			for k, v := range kConfigMap {
+				configMap[k] = v
+			}
+			return provider(configMap)
+		}
+	}
+	if s.ProducerProvider != nil {
+		provider := s.ProducerProvider
+		c.producerProvider = func(kConfigMap kafka.ConfigMap) (KafkaProducer, error) {
+			configMap := map[string]any{}
+			for k, v := range kConfigMap {
+				configMap[k] = v
+			}
+			return provider(configMap)
+		}
 	}
 	return c
 }

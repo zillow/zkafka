@@ -40,7 +40,7 @@ func Test_SchemaRegistry_AutoRegisterSchemasFalse_WillNotWriteMessage(t *testing
 	createTopic(t, bootstrapServer, topic, 1)
 	t.Logf("Created topic: %s", topic)
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer with auto registered schemas")
@@ -108,7 +108,7 @@ func Test_SchemaNotRegistered_ResultsInWorkerDecodeError(t *testing.T) {
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	t.Log("Created writer - no schema registration")
@@ -176,7 +176,7 @@ func Test_SchemaRegistry_Avro_SubjectNameSpecification(t *testing.T) {
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	subjName := uuid.NewString()
@@ -252,7 +252,7 @@ func Test_SchemaRegistry_Proto_SubjectNameSpecification(t *testing.T) {
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	subjName := uuid.NewString()
@@ -326,7 +326,7 @@ func Test_SchemaRegistry_JSON_SubjectNameSpecification(t *testing.T) {
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	subjName := uuid.NewString()

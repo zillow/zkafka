@@ -180,6 +180,12 @@ func TestAvroMarshaler_Unmarshal_Errors(t *testing.T) {
 			wantErr: "zkafkasr: payload of 2 bytes is shorter than the 5 byte schema registry header",
 		},
 		{
+			name:    "non-zero magic byte",
+			reader:  testAvroSchemaV1,
+			payload: func(t *testing.T) []byte { return []byte(`{"id":"abc"}`) },
+			wantErr: "zkafkasr: not a schema registry payload (magic byte 0x7b)",
+		},
+		{
 			name:    "unknown schema id",
 			reader:  testAvroSchemaV1,
 			payload: func(t *testing.T) []byte { return []byte{0, 0, 0, 0, 99, 1, 2, 3} },

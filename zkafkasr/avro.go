@@ -24,7 +24,7 @@ type avroMarshaler struct {
 	// readerSchema is Deserialization.Schema, parsed once. It is nil when unset.
 	readerSchema avro.Schema
 
-	// ids caches the registered schema ID of writerSchema per topic (string to int).
+	// ids caches the registered schema ID of writerSchema per topic (string to serde.SchemaID).
 	ids sync.Map
 	// resolved caches the reader schema resolved against each writer schema, keyed by the writer schema ID
 	// in the message header (uint32 to avro.Schema). Resolution fingerprints the whole schema, which is
@@ -95,7 +95,7 @@ func (m *avroMarshaler) Marshal(req zkafka.MarshalRequest) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("zkafkasr: encode avro for topic %s: %w", req.Topic, err)
 	}
-	payload, err := m.ser.WriteBytes(id, body)
+	_, payload, err := m.ser.SchemaIDSerializer(req.Topic, serde.ValueSerde, body, id)
 	if err != nil {
 		return nil, fmt.Errorf("zkafkasr: write schema registry header: %w", err)
 	}
@@ -103,15 +103,15 @@ func (m *avroMarshaler) Marshal(req zkafka.MarshalRequest) ([]byte, error) {
 }
 
 // schemaID returns the registered ID of the writer schema for topic, looking it up once per topic.
-func (m *avroMarshaler) schemaID(topic string) (int, error) {
+func (m *avroMarshaler) schemaID(topic string) (serde.SchemaID, error) {
 	if cached, ok := m.ids.Load(topic); ok {
-		if id, ok := cached.(int); ok {
+		if id, ok := cached.(serde.SchemaID); ok {
 			return id, nil
 		}
 	}
-	id, err := m.ser.GetID(topic, nil, &schemaregistry.SchemaInfo{Schema: m.writerSchemaText})
+	id, err := m.ser.GetSchemaID(avrov3.SchemaType, topic, nil, &schemaregistry.SchemaInfo{Schema: m.writerSchemaText})
 	if err != nil {
-		return 0, fmt.Errorf("zkafkasr: get avro schema id for topic %s: %w", topic, err)
+		return serde.SchemaID{}, fmt.Errorf("zkafkasr: get avro schema id for topic %s: %w", topic, err)
 	}
 	m.ids.Store(topic, id)
 	return id, nil
@@ -141,13 +141,17 @@ func (m *avroMarshaler) resolve(topic string, data []byte) (avro.Schema, error) 
 	if len(data) < headerLen {
 		return nil, fmt.Errorf("zkafkasr: payload of %d bytes is shorter than the %d byte schema registry header", len(data), headerLen)
 	}
+	if data[0] != serde.MagicByteV0 {
+		return nil, fmt.Errorf("zkafkasr: not a schema registry payload (magic byte 0x%02x)", data[0])
+	}
 	id := binary.BigEndian.Uint32(data[1:headerLen])
 	if cached, ok := m.resolved.Load(id); ok {
 		if schema, ok := cached.(avro.Schema); ok {
 			return schema, nil
 		}
 	}
-	info, err := m.deser.GetSchema(topic, data)
+	sid := serde.SchemaID{SchemaType: avrov3.SchemaType}
+	info, _, err := m.deser.GetWriterSchema(topic, nil, data, &sid)
 	if err != nil {
 		return nil, fmt.Errorf("zkafkasr: get writer schema %d for topic %s: %w", id, topic, err)
 	}

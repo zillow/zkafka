@@ -6,16 +6,16 @@ This project adheres to Semantic Versioning.
 
 ## 3.0.0 (Unreleased)
 
-Breaking: formatter selection by `zfmt.FormatterType` string is replaced by marshaler values passed in code, schema
-registry support moves to the new `zkafkasr` package, and the module path moves from `github.com/zillow/zkafka/v2`
-to `github.com/zillow/zkafka/v3`. zkafka now requires Go 1.27.
+Breaking: formatter selection by `zfmt.FormatterType` string is replaced by marshaler values and per-direction
+callbacks passed in code, schema registry support moves to the separate `github.com/zillow/zkafka/zkafkasr` module,
+options become settings structs with unused helpers removed, and the root module path moves from
+`github.com/zillow/zkafka/v2` to `github.com/zillow/zkafka/v3`. All modules require Go 1.27.
 
-### Marshalers
+### Marshalers and per-direction callbacks
 
-1. Removed the dependency on `github.com/zillow/zfmt`. The `zkafka` package imports no serialization library beyond
+1. Removed the dependency on `github.com/zillow/zfmt`. The `zkafka` module imports no serialization library beyond
    `encoding/json`, so a service that only sends JSON no longer links protobuf, avro or the schema registry serdes.
-   Those modules can still appear in a consumer's module graph through confluent-kafka-go's own `go.mod`, but they are
-   only built when `zkafkasr` is imported.
+   `zkafka` + `zfmt` integration tests live in their own `testfmt` module with coverage stitched into `cover.out`.
 2. New `Marshaler` interface: `Marshal(MarshalRequest) ([]byte, error)` and `Unmarshal(UnmarshalRequest) error`. The
    request structs carry the topic and have exported fields (`Topic`, `Value`, `Data`, `Target`), so marshalers can be
    implemented, called and mocked outside zkafka.
@@ -24,32 +24,62 @@ to `github.com/zillow/zkafka/v3`. zkafka now requires Go 1.27.
    (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`, `v1.0.0-alpha.1` and later) is a `Codec`. The method is spelled
    `Marshal`: v2's `zfmt.Formatter` used `Marshall`, so custom formatters must rename it, and zfmt 1.x formatters do
    not satisfy `Codec`.
-4. `JSONCodec` (`encoding/json`) replaces the v2 `JSONFormatter` default. A nil marshaler means
+4. Per-direction callbacks override `Marshaler` when set:
+   - `ConsumerTopicConfig.Unmarshal func(data []byte, v any) error` (and `ReaderSettings.Unmarshal`)
+   - `ProducerTopicConfig.Marshal func(v any) ([]byte, error)` (and `WriterSettings.Marshal`)
+   Precedence is `callback > Marshaler > JSON`. Method values from zfmt formatters (e.g. `Unmarshal: f.Unmarshal`)
+   satisfy the callbacks directly.
+5. `JSONCodec` (`encoding/json`) replaces the v2 `JSONFormatter` default. A nil marshaler (and nil callback) means
    `FromCodec(JSONCodec{})`, the same wire format as before.
-5. `ConsumerTopicConfig.Formatter`, `ProducerTopicConfig.Formatter`, `SchemaID` and `SchemaRegistry` are removed, with
+6. `ConsumerTopicConfig.Formatter`, `ProducerTopicConfig.Formatter`, `SchemaID` and `SchemaRegistry` are removed, with
    their `GetFormatter()` and `GetSchemaID()` accessors and the `CustomFmt`, `AvroSchemaRegistry`,
-   `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants. Both topic configs gain `Marshaler Marshaler`.
-6. Topic configs are no longer plain data: the format and the schema registry URL can't be decoded from YAML or
+   `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants. Both topic configs gain `Marshaler Marshaler` plus their
+   per-direction callback.
+7. Topic configs are no longer plain data: the format and the schema registry URL can't be decoded from YAML or
    environment variables any more. Choose the marshaler in code, from your own config values if they vary by
-   environment.
-7. `RFormatterOption` / `WFormatterOption` are replaced by `RMarshalerOption` / `WMarshalerOption`, which take a
-   `Marshaler`, and `RCodecOption` / `WCodecOption`, which take a `Codec`.
+   environment. **Upgrade caution:** because v3 replaced the string `Formatter` field with `Marshaler`, standard
+   lenient `encoding/json.Unmarshal` silently ignores legacy `"formatter"` keys and defaults to JSON unless
+   `DisallowUnknownFields()` is used — audit config files and wiring during upgrade so non-JSON topics do not silently
+   produce JSON or fail decoding binary wire payloads.
+8. `RFormatterOption` / `WFormatterOption` are removed. Override the marshaler or callback per reader/writer via
+   `ReaderOption` (`func(*ReaderSettings)`) or `WriterOption` (`func(*WriterSettings)`).
 
 ### Schema registry (`zkafkasr`)
 
-1. Package `github.com/zillow/zkafka/v3/zkafkasr` provides `NewAvroMarshaler`, `NewProtoMarshaler` and
-   `NewJSONMarshaler`, each taking a `zkafkasr.Config` (was `zkafka.SchemaRegistryConfig`) and returning
-   `(zkafka.Marshaler, error)`. A missing URL, an avro marshaler with neither schema set, or an avro schema that
-   doesn't parse is an error at construction rather than on the first read or write.
-2. `Config.Client` lets several marshalers share one `schemaregistry.Client` and its schema and ID caches. v2 shared
-   one client per `zkafka.Client` implicitly; without `Client`, each marshaler now creates its own.
+1. Separate Go module `github.com/zillow/zkafka/zkafkasr` (`zkafkasr/go.mod`) provides `NewAvroMarshaler`,
+   `NewProtoMarshaler` and `NewJSONMarshaler`, each taking a `zkafkasr.Config` (was `zkafka.SchemaRegistryConfig`) and
+   returning `(zkafka.Marshaler, error)`. A missing URL, an avro marshaler with neither schema set, or an avro schema
+   that doesn't parse is an error at construction rather than on the first read or write.
+2. When `Config.Client` is nil, `zkafkasr` shares one `schemaregistry.Client` (and its schema and ID caches) per `URL`
+   across marshalers. Set `Config.Client` to supply an explicit client instance.
 3. The avro marshaler uses confluent-kafka-go's `serde/avrov3`, backed by
    `github.com/confluentinc/confluent-avro-go`, Confluent's maintained fork of the archived `hamba/avro`. Generated
    types keep the same `avro` struct tags.
 4. The avro marshaler parses its schemas once at construction and caches the registered schema ID per topic, so writes
-   no longer re-parse the schema and re-fingerprint it per message. The resolved-schema cache by schema ID from 2.3.1 is
-   kept for reads.
+   no longer re-parse the schema per message. The resolved-schema cache by schema ID from 2.3.1 is kept for reads.
 5. Errors name the package and the failing step, for example `zkafkasr: get avro schema id for topic orders: ...`.
+
+### Options and settings structs
+
+1. All option types are now `func(*<Scope>Settings)` over exported settings structs:
+   - `ClientSettings` + `type Option func(*ClientSettings)`
+   - `ReaderSettings` + `type ReaderOption func(*ReaderSettings)`
+   - `WriterSettings` + `type WriterOption func(*WriterSettings)`
+   - `WriteSettings` + `type WriteOption func(*WriteSettings)` + `NewWriteSettings(opts ...WriteOption)`
+   - `WorkFactorySettings` + `type WorkFactoryOption func(*WorkFactorySettings)`
+   - `WorkSettings` (with `DeadLetter *DeadLetterSettings`) + `type WorkOption func(*WorkSettings)`
+2. `ConsumerTopicConfig.DeadLetterTopicConfig` stays as-is; `WorkFactory.Create` now seeds `WorkSettings.DeadLetter`
+   from it **before** running caller `WorkOption`s so options can inspect, extend, or clear it.
+3. Dropped deprecated and unused/comproot-only helpers (still settable via the corresponding settings struct):
+   - `CircuitBreakAfter`, `CircuitBreakFor`
+   - `DisableCircuitBreaker()`, `DisableBusyLoopBreaker()`, `WithDisableBusyLoopBreaker`
+   - `WithDeadLetterTopic`, `WithWorkTextMapPropagator`, `WithWorkLifecycleHooks`, `LifecycleHooksOption`
+   - `RFormatterOption`, `WFormatterOption`
+4. Renamed remaining helpers for `With`-prefix uniformity and cross-library consistency with `zsqs`:
+   - `LoggerOption` → `WithClientLogger`
+   - `WithClientTracerProviderOption` → `WithClientTracerProvider`
+   - `KafkaGroupPrefixOption` → `WithKafkaGroupPrefix`
+   - `Speedup` → `WithSpeedup`
 
 ### Messages and writes
 
@@ -58,12 +88,13 @@ to `github.com/zillow/zkafka/v3`. zkafka now requires Go 1.27.
    field, or `bytes.Clone(msg.Value)` for a copy. `Decode` uses JSON when `Marshaler` is nil, and `Done` does nothing
    when `DoneFunc` is nil.
 3. `GetFakeMessage`, `GetMsgFromFake` and `FakeMessage` are removed: build a `Message` directly. `FakeClient` stays.
-4. `WriteOption` is a struct with exported fields (`Headers`), and write options are `func(*WriteOption)`:
-   `Write`, `WriteKey` and `WriteRaw` take `opts ...func(*WriteOption)`. `WithHeaders` keeps its name and returns one.
-   `NewWriteOption(opts...)` lets other `Writer` implementations, such as test fakes, read the options a caller passed.
-   The regenerated `mocks.MockWriter` matches the new signatures.
+4. `Write`, `WriteKey` and `WriteRaw` take `opts ...WriteOption` (`type WriteOption func(*WriteSettings)`).
+   `WithHeaders` keeps its name and returns a `WriteOption`. `NewWriteSettings(opts...)` lets other `Writer`
+   implementations, such as test fakes, inspect the options a caller passed. The regenerated `mocks.MockWriter`
+   matches the new signatures.
 5. Fixed: dead-letter forwarding gave keyless messages an empty-string key, so they were partitioned by hash instead of
    round-robin. Keyless messages now stay keyless.
+6. Fixed: `ProducerTopicConfig.LingerMillis` is now always written to `linger.ms` (including `0`).
 
 ### Other
 
@@ -88,28 +119,41 @@ cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t", For
 import "github.com/zillow/zfmt/zfmtproto"
 cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
 	Marshaler: zkafka.FromCodec(zfmtproto.RawFormatter{})}
+// or as a per-direction callback:
+cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
+	Unmarshal: (zfmtproto.RawFormatter{}).Unmarshal}
 ```
 
 | v2 | v3 | Package |
 |---|---|---|
-| `zfmt.JSONFmt` (or unset) | leave `Marshaler` nil, or `zkafka.FromCodec(zkafka.JSONCodec{})` | `zkafka` |
+| `zfmt.JSONFmt` (or unset) | leave `Marshaler`/`Marshal`/`Unmarshal` nil, or `zkafka.FromCodec(zkafka.JSONCodec{})` | `zkafka` |
 | `zfmt.StringFmt` | `zkafka.FromCodec(zfmtbytes.Formatter{})` | `github.com/zillow/zfmt/zfmtbytes` |
 | `zfmt.ProtoRawFmt` / `ProtoBase64Fmt` / `ProtoJSONFmt` | `zkafka.FromCodec(zfmtproto.RawFormatter{})` / `Base64Formatter{}` / `JSONFormatter{}` | `github.com/zillow/zfmt/zfmtproto` |
 | `zfmt.AvroFmt` | `zkafka.FromCodec(zfmtavro.NewFormatter())` | `github.com/zillow/zfmt/zfmtavro` |
 | `zfmt.AvroSchemaFmt` + `SchemaID` | `zkafka.FromCodec(zfmtavro.NewSchematizedFormatter(id))` | `github.com/zillow/zfmt/zfmtavro` |
-| `zfmt.JSONSchemaFmt` + `SchemaID` | `zkafkasr.NewJSONMarshaler(cfg)`; zfmt no longer ships a schematized JSON formatter | `zkafkasr` |
-| `zfmt.ProtoSchemaDeprecatedFmt` | Removed. It never interoperated with schema registry; use `zkafkasr.NewProtoMarshaler(cfg)` | `zkafkasr` |
-| `zkafka.AvroSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewAvroMarshaler(cfg)` | `zkafkasr` |
-| `zkafka.ProtoSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewProtoMarshaler(cfg)` | `zkafkasr` |
-| `zkafka.JSONSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewJSONMarshaler(cfg)` | `zkafkasr` |
-| `zkafka.SchemaRegistryConfig` / `SerializationConfig` / `DeserializationConfig` | `zkafkasr.Config` / `SerializationConfig` / `DeserializationConfig` | `zkafkasr` |
-| `zkafka.CustomFmt` + `WFormatterOption(f)` | `WCodecOption(f)`, or `WMarshalerOption(m)` | `zkafka` |
-| `RFormatterOption(f)` | `RCodecOption(f)`, or `RMarshalerOption(m)` | `zkafka` |
+| `zfmt.JSONSchemaFmt` + `SchemaID` | `zkafkasr.NewJSONMarshaler(cfg)`; zfmt no longer ships a schematized JSON formatter | `github.com/zillow/zkafka/zkafkasr` |
+| `zfmt.ProtoSchemaDeprecatedFmt` | Removed. It never interoperated with schema registry; use `zkafkasr.NewProtoMarshaler(cfg)` | `github.com/zillow/zkafka/zkafkasr` |
+| `zkafka.AvroSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewAvroMarshaler(cfg)` | `github.com/zillow/zkafka/zkafkasr` |
+| `zkafka.ProtoSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewProtoMarshaler(cfg)` | `github.com/zillow/zkafka/zkafkasr` |
+| `zkafka.JSONSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewJSONMarshaler(cfg)` | `github.com/zillow/zkafka/zkafkasr` |
+| `zkafka.SchemaRegistryConfig` / `SerializationConfig` / `DeserializationConfig` | `zkafkasr.Config` / `SerializationConfig` / `DeserializationConfig` | `github.com/zillow/zkafka/zkafkasr` |
+| `zkafka.CustomFmt` + `WFormatterOption(f)` | `ProducerTopicConfig.Marshal` or `func(s *zkafka.WriterSettings) { s.Marshaler = ... }` | `zkafka` |
+| `RFormatterOption(f)` | `ConsumerTopicConfig.Unmarshal` or `func(s *zkafka.ReaderSettings) { s.Marshaler = ... }` | `zkafka` |
 | `cfg.GetFormatter()` / `cfg.GetSchemaID()` | `cfg.Marshaler` | `zkafka` |
 | `msg.Key` (`string`) | `msg.Key` (`*string`, nil when keyless) | `zkafka` |
 | `msg.Value()` | `msg.Value`, or `bytes.Clone(msg.Value)` | `zkafka` |
 | `GetMsgFromFake(&FakeMessage{Key: k, ValueData: v, Marshaler: m})` | `&Message{Key: k, Value: encoded, Marshaler: m}` | `zkafka` |
-| `WithHeaders(h)` (a `WriteOption`) | `WithHeaders(h)` (a `func(*WriteOption)`) | `zkafka` |
+| `WithHeaders(h)` (struct `WriteOption`) | `WithHeaders(h)` (`WriteOption` = `func(*WriteSettings)`) + `NewWriteSettings(opts...)` | `zkafka` |
+| `LoggerOption(l)` | `WithClientLogger(l)` | `zkafka` |
+| `WithClientTracerProviderOption(tp)` | `WithClientTracerProvider(tp)` | `zkafka` |
+| `KafkaGroupPrefixOption(p)` | `WithKafkaGroupPrefix(p)` | `zkafka` |
+| `Speedup(n)` | `WithSpeedup(n)` | `zkafka` |
+| `DisableCircuitBreaker()` | `WithDisableCircuitBreaker(true)` | `zkafka` |
+| `CircuitBreakAfter(n)` / `CircuitBreakFor(d)` | `func(s *zkafka.WorkSettings) { s.CircuitBreakAfter = n; s.CircuitBreakFor = d }` | `zkafka` |
+| `DisableBusyLoopBreaker()` / `WithDisableBusyLoopBreaker(b)` | `func(s *zkafka.WorkSettings) { s.DisableBusyLoopBreaker = b }` | `zkafka` |
+| `WithDeadLetterTopic(cfg)` | `ConsumerTopicConfig.DeadLetterTopicConfig` or `func(s *zkafka.WorkSettings) { s.DeadLetter = &zkafka.DeadLetterSettings{Topic: cfg} }` | `zkafka` |
+| `WithWorkTextMapPropagator(p)` | `func(s *zkafka.WorkSettings) { s.TextMapPropagator = p }` | `zkafka` |
+| `WithWorkLifecycleHooks(h)` / `LifecycleHooksOption(h)` | `func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = h }` | `zkafka` |
 
 ## 2.3.1 (Jul 24, 2026)
 

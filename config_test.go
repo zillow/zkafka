@@ -1,8 +1,8 @@
 package zkafka
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -302,32 +302,79 @@ func Test_makeProducerConfig_AlwaysSetsLingerMillis(t *testing.T) {
 	}
 }
 
-// TestConfig_UnupdatedFormatterKey_Behavior demonstrates Acceptance Criterion 1:
-// what happens in application code and on the wire when a service upgrades from zkafka v2 to v3
-// without updating its config formatter wiring.
-func TestConfig_UnupdatedFormatterKey_Behavior(t *testing.T) {
-	// v2 JSON config used string "formatter" (and "schemaRegistry") keys.
-	legacyConsumerJSON := []byte(`{
-		"ClientID": "orders-consumer",
-		"GroupID": "team/orders/reader",
-		"Topic": "orders",
-		"Formatter": "avro_schema_registry",
-		"SchemaRegistry": {"URL": "http://schema-registry:8081"}
-	}`)
-	legacyProducerJSON := []byte(`{
-		"ClientID": "orders-producer",
-		"Topic": "orders",
-		"Formatter": "avro_schema_registry"
-	}`)
+// TestConfig_UnupdatedV2Config_FailsLoudly verifies Acceptance Criterion 1:
+// when a service upgrades from zkafka v2 to v3 without updating its JSON topic config
+// (leaving Formatter, SchemaRegistry, or SchemaID set), Client.Reader and Client.Writer fail
+// loudly with a migration error instead of silently falling back to JSON.
+func TestConfig_UnupdatedV2Config_FailsLoudly(t *testing.T) {
+	client := NewClient(Config{BootstrapServers: []string{"localhost:9092"}})
+	defer func() { require.NoError(t, client.Close()) }()
 
-	t.Run("strict JSON decoding fails loudly on removed Formatter key", func(t *testing.T) {
-		var cfg ConsumerTopicConfig
-		dec := json.NewDecoder(bytes.NewReader(legacyConsumerJSON))
-		dec.DisallowUnknownFields()
-		err := dec.Decode(&cfg)
-		require.Error(t, err)
-		require.ErrorContains(t, err, `unknown field "Formatter"`)
-	})
+	consumerCases := []struct {
+		name    string
+		rawJSON string
+		wantErr string
+	}{
+		{
+			name:    "legacy Formatter key",
+			rawJSON: `{"ClientID":"orders-consumer","GroupID":"team/orders/reader","Topic":"orders","Formatter":"avro_schema_registry"}`,
+			wantErr: `Formatter ("avro_schema_registry") was removed in v3`,
+		},
+		{
+			name:    "legacy SchemaRegistry key",
+			rawJSON: `{"ClientID":"orders-consumer","GroupID":"team/orders/reader","Topic":"orders","SchemaRegistry":{"URL":"http://schema-registry:8081"}}`,
+			wantErr: "SchemaRegistry was removed in v3",
+		},
+		{
+			name:    "legacy SchemaID key",
+			rawJSON: `{"ClientID":"orders-consumer","GroupID":"team/orders/reader","Topic":"orders","SchemaID":42}`,
+			wantErr: "SchemaID (42) was removed in v3",
+		},
+	}
+	for _, tc := range consumerCases {
+		t.Run("Reader/"+tc.name, func(t *testing.T) {
+			var cfg ConsumerTopicConfig
+			require.NoError(t, json.Unmarshal([]byte(tc.rawJSON), &cfg))
+			r, err := client.Reader(t.Context(), cfg)
+			require.Nil(t, r)
+			require.ErrorContains(t, err, tc.wantErr)
+			_, isPerm := errors.AsType[*permError](err)
+			require.True(t, isPerm, "un-updated config error should be permanent")
+		})
+	}
+
+	producerCases := []struct {
+		name    string
+		rawJSON string
+		wantErr string
+	}{
+		{
+			name:    "legacy Formatter key",
+			rawJSON: `{"ClientID":"orders-producer","Topic":"orders","Formatter":"avro_schema_registry"}`,
+			wantErr: `Formatter ("avro_schema_registry") was removed in v3`,
+		},
+		{
+			name:    "legacy SchemaRegistry key",
+			rawJSON: `{"ClientID":"orders-producer","Topic":"orders","SchemaRegistry":{"URL":"http://schema-registry:8081"}}`,
+			wantErr: "SchemaRegistry was removed in v3",
+		},
+		{
+			name:    "legacy SchemaID key",
+			rawJSON: `{"ClientID":"orders-producer","Topic":"orders","SchemaID":42}`,
+			wantErr: "SchemaID (42) was removed in v3",
+		},
+	}
+	for _, tc := range producerCases {
+		t.Run("Writer/"+tc.name, func(t *testing.T) {
+			var cfg ProducerTopicConfig
+			require.NoError(t, json.Unmarshal([]byte(tc.rawJSON), &cfg))
+			w, err := client.Writer(t.Context(), cfg)
+			require.Nil(t, w)
+			require.ErrorContains(t, err, tc.wantErr)
+			_, isPerm := errors.AsType[*permError](err)
+			require.True(t, isPerm, "un-updated config error should be permanent")
+		})
+	}
 
 	t.Run("JSON string in Marshaler key fails loudly during unmarshal", func(t *testing.T) {
 		var cfg ConsumerTopicConfig
@@ -336,35 +383,15 @@ func TestConfig_UnupdatedFormatterKey_Behavior(t *testing.T) {
 		require.ErrorContains(t, err, "cannot unmarshal string")
 	})
 
-	t.Run("lenient JSON decoding drops legacy Formatter key so wire format defaults to JSON", func(t *testing.T) {
-		// Standard encoding/json.Unmarshal ignores unknown fields, leaving Marshaler nil.
-		var pCfg ProducerTopicConfig
-		require.NoError(t, json.Unmarshal(legacyProducerJSON, &pCfg))
-		require.Nil(t, pCfg.Marshaler)
-		require.Nil(t, pCfg.Marshal)
-
-		// Producer: defaults to JSON and writes JSON bytes onto the wire instead of Avro/Confluent binary.
-		m := resolveMarshaler(pCfg.Marshaler, pCfg.Marshal, nil)
-		wireBytes, err := m.Marshal(MarshalRequest{Topic: pCfg.Topic, Value: testJSONEvent{Name: "order-1", Age: 5}})
-		require.NoError(t, err)
-		require.JSONEq(t, `{"name":"order-1","age":5}`, string(wireBytes))
-
-		// Consumer: defaults to JSON, so decoding a Confluent wire-format Avro message (magic byte 0x00 + 4-byte schema ID)
-		// fails loudly with a JSON syntax error rather than silently producing corrupt zero values.
+	t.Run("clean v3 JSON config succeeds and defaults to JSON", func(t *testing.T) {
 		var cCfg ConsumerTopicConfig
-		require.NoError(t, json.Unmarshal(legacyConsumerJSON, &cCfg))
-		require.Nil(t, cCfg.Marshaler)
-		require.Nil(t, cCfg.Unmarshal)
+		require.NoError(t, json.Unmarshal([]byte(`{"ClientID":"c","GroupID":"g","Topic":"t"}`), &cCfg))
+		require.NoError(t, getDefaultConsumerTopicConfig(&cCfg))
+		require.Equal(t, FromFormatter(JSONFormatter{}), cCfg.Marshaler)
 
-		confluentWireAvro := []byte{0x00, 0x00, 0x00, 0x00, 0x01, 0x0e, 'o', 'r', 'd', 'e', 'r', '-', '1', 0x0a}
-		msg := &Message{
-			Topic:     cCfg.Topic,
-			Value:     confluentWireAvro,
-			Marshaler: resolveMarshaler(cCfg.Marshaler, nil, cCfg.Unmarshal),
-		}
-		var out testJSONEvent
-		err = msg.Decode(&out)
-		require.Error(t, err)
-		require.ErrorContains(t, err, "invalid character")
+		var pCfg ProducerTopicConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"ClientID":"p","Topic":"t"}`), &pCfg))
+		require.NoError(t, getDefaultProducerTopicConfig(&pCfg))
+		require.Equal(t, FromFormatter(JSONFormatter{}), pCfg.Marshaler)
 	})
 }

@@ -31,16 +31,14 @@ options become settings structs with unused helpers removed, and the root module
    satisfy the callbacks directly.
 5. `JSONFormatter` (`encoding/json`) is the default `Formatter`. A nil marshaler (and nil callback) means
    `FromFormatter(JSONFormatter{})`, the same wire format as before.
-6. `ConsumerTopicConfig.Formatter`, `ProducerTopicConfig.Formatter`, `SchemaID` and `SchemaRegistry` are removed, with
-   their `GetFormatter()` and `GetSchemaID()` accessors and the `CustomFmt`, `AvroSchemaRegistry`,
-   `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants. Both topic configs gain `Marshaler Marshaler` plus their
-   per-direction callback.
+6. The v2 `GetFormatter()` / `GetSchemaID()` accessors and `CustomFmt`, `AvroSchemaRegistry`,
+   `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants are removed. Both topic configs gain `Marshaler Marshaler`
+   plus their per-direction callback. Deprecated placeholder fields (`Formatter string`, `SchemaRegistry any`,
+   `SchemaID int`) remain on `ConsumerTopicConfig` and `ProducerTopicConfig` solely so un-updated v2 JSON/YAML configs
+   fail loudly with a permanent error in `Client.Reader()` / `Client.Writer()` instead of silently falling back to JSON.
 7. Topic configs are no longer plain data: the format and the schema registry URL can't be decoded from YAML or
    environment variables any more. Choose the marshaler in code, from your own config values if they vary by
-   environment. **Upgrade caution:** because v3 replaced the string `Formatter` field with `Marshaler`, standard
-   lenient `encoding/json.Unmarshal` silently ignores legacy `"formatter"` keys and defaults to JSON unless
-   `DisallowUnknownFields()` is used — audit config files and wiring during upgrade so non-JSON topics do not silently
-   produce JSON or fail decoding binary wire payloads.
+   environment, and remove legacy `Formatter` / `SchemaRegistry` / `SchemaID` keys from config files.
 8. `RFormatterOption` / `WFormatterOption` are removed. Override the marshaler or callback per reader/writer via
    `ReaderOption` (`func(*ReaderSettings)`) or `WriterOption` (`func(*WriterSettings)`).
 

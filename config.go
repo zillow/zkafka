@@ -82,6 +82,21 @@ type ConsumerTopicConfig struct {
 	// Method values from zfmt formatters (e.g. Unmarshal: f.Unmarshal) satisfy this directly.
 	Unmarshal func(data []byte, v any) error `json:"-"`
 
+	// Deprecated: Formatter was removed in v3; set Marshaler or Unmarshal instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Reader rather than
+	// silently falling back to JSON.
+	Formatter string `json:",omitempty"`
+
+	// Deprecated: SchemaRegistry was removed in v3; use module github.com/zillow/zkafka/zkafkasr
+	// and set Marshaler instead (see changelog). Kept as a placeholder so un-updated v2 configs
+	// fail loudly in Client.Reader rather than silently falling back to JSON.
+	SchemaRegistry any `json:",omitempty"`
+
+	// Deprecated: SchemaID was removed in v3; set Marshaler instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Reader rather than
+	// silently falling back to JSON.
+	SchemaID int `json:",omitempty"`
+
 	// Enable kafka transaction, default to false
 	Transaction bool
 
@@ -167,6 +182,21 @@ type ProducerTopicConfig struct {
 	// Method values from zfmt formatters (e.g. Marshal: f.Marshal) satisfy this directly.
 	Marshal func(v any) ([]byte, error) `json:"-"`
 
+	// Deprecated: Formatter was removed in v3; set Marshaler or Marshal instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Writer rather than
+	// silently falling back to JSON.
+	Formatter string `json:",omitempty"`
+
+	// Deprecated: SchemaRegistry was removed in v3; use module github.com/zillow/zkafka/zkafkasr
+	// and set Marshaler instead (see changelog). Kept as a placeholder so un-updated v2 configs
+	// fail loudly in Client.Writer rather than silently falling back to JSON.
+	SchemaRegistry any `json:",omitempty"`
+
+	// Deprecated: SchemaID was removed in v3; set Marshaler instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Writer rather than
+	// silently falling back to JSON.
+	SchemaID int `json:",omitempty"`
+
 	// Enable kafka transaction, default to false
 	Transaction bool
 
@@ -188,6 +218,19 @@ type ProducerTopicConfig struct {
 	SaslPassword *string
 }
 
+func validateRemovedV2ConfigFields(formatter string, schemaRegistry any, schemaID int, callbackName string) error {
+	if formatter != "" {
+		return &permError{e: fmt.Errorf("invalid config, Formatter (%q) was removed in v3; set Marshaler or %s instead (see changelog)", formatter, callbackName)}
+	}
+	if schemaRegistry != nil {
+		return &permError{e: errors.New("invalid config, SchemaRegistry was removed in v3; use module github.com/zillow/zkafka/zkafkasr and set Marshaler instead (see changelog)")}
+	}
+	if schemaID != 0 {
+		return &permError{e: fmt.Errorf("invalid config, SchemaID (%d) was removed in v3; set Marshaler instead (see changelog)", schemaID)}
+	}
+	return nil
+}
+
 func getDefaultConsumerTopicConfig(topicConfig *ConsumerTopicConfig) error {
 	if topicConfig.ClientID == "" {
 		return errors.New("invalid config, ClientID must not be empty")
@@ -197,6 +240,14 @@ func getDefaultConsumerTopicConfig(topicConfig *ConsumerTopicConfig) error {
 	}
 	if len(topicConfig.topics()) == 0 {
 		return &permError{e: errors.New("invalid config, no topics specified")}
+	}
+	if err := validateRemovedV2ConfigFields(
+		topicConfig.Formatter,
+		topicConfig.SchemaRegistry,
+		topicConfig.SchemaID,
+		"Unmarshal",
+	); err != nil {
+		return err
 	}
 
 	if topicConfig.Marshaler == nil {
@@ -230,6 +281,14 @@ func getDefaultProducerTopicConfig(topicConfig *ProducerTopicConfig) error {
 	}
 	if topicConfig.Topic == "" {
 		return &permError{e: errors.New("invalid config, missing topic name")}
+	}
+	if err := validateRemovedV2ConfigFields(
+		topicConfig.Formatter,
+		topicConfig.SchemaRegistry,
+		topicConfig.SchemaID,
+		"Marshal",
+	); err != nil {
+		return err
 	}
 	if topicConfig.NagleDisable == nil {
 		topicConfig.NagleDisable = new(true)

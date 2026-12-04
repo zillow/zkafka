@@ -9,9 +9,8 @@ import (
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/stretchr/testify/require"
-	"github.com/zillow/zfmt"
-	"github.com/zillow/zkafka/v2"
-	mock_confluent "github.com/zillow/zkafka/v2/mocks/confluent"
+	"github.com/zillow/zkafka/v3"
+	mock_confluent "github.com/zillow/zkafka/v3/mocks/confluent"
 	"go.uber.org/mock/gomock"
 )
 
@@ -40,7 +39,7 @@ func TestWriter_Write_LifecycleHooksCalled(t *testing.T) {
 	})
 
 	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}},
-		zkafka.LoggerOption(stdLogger{}),
+		zkafka.WithClientLogger(stdLogger{}),
 		zkafka.WithClientLifecycleHooks(lh),
 		zkafka.WithProducerProvider(func(config map[string]any) (zkafka.KafkaProducer, error) {
 			return mockProducer, nil
@@ -51,7 +50,7 @@ func TestWriter_Write_LifecycleHooksCalled(t *testing.T) {
 	writer, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  "writer",
 		Topic:     "topic",
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 	require.NoError(t, err)
 

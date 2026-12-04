@@ -183,12 +183,11 @@ func Test_commitMgr_PerPartitionDataStructuresBuiltUpConcurrentlyCorrectly(t *te
 	wg := sync.WaitGroup{}
 	partitionCount := 1000
 	for i := range partitionCount {
-		wg.Add(1)
-		go func(partition int) {
-			mgr.PushInWork(kafka.TopicPartition{Partition: int32(partition)})
-			mgr.PushCompleted(kafka.TopicPartition{Partition: int32(partition)})
-			wg.Done()
-		}(i)
+		partition := int32(i)
+		wg.Go(func() {
+			mgr.PushInWork(kafka.TopicPartition{Partition: partition})
+			mgr.PushCompleted(kafka.TopicPartition{Partition: partition})
+		})
 	}
 	wg.Wait()
 	require.Len(t, mgr.partitionToMtx, partitionCount, "expected partitionToMtx to be have one per visited partition")
@@ -206,17 +205,14 @@ func Test_commitMgr_mutex_ShouldReturnReferenceToSameMutexForSamePartition(t *te
 	mgr.mutex(0)
 	for i := range 10000 {
 		wg := sync.WaitGroup{}
-		wg.Add(2)
 		var m1 *sync.Mutex
 		var m2 *sync.Mutex
-		go func() {
+		wg.Go(func() {
 			m1 = mgr.mutex(int32(i))
-			wg.Done()
-		}()
-		go func() {
+		})
+		wg.Go(func() {
 			m2 = mgr.mutex(int32(i))
-			wg.Done()
-		}()
+		})
 		wg.Wait()
 		require.Same(t, m1, m2, "mutex pointers should be shared for same partition")
 	}
@@ -228,17 +224,14 @@ func Test_commitMgr_mutex_ShouldReturnReferenceToSameCompletedHeapForSamePartiti
 	mgr.mutex(0)
 	for i := range 10000 {
 		wg := sync.WaitGroup{}
-		wg.Add(2)
 		var h1 *offsetHeap
 		var h2 *offsetHeap
-		go func() {
+		wg.Go(func() {
 			h1 = mgr.getCompletedHeap(int32(i))
-			wg.Done()
-		}()
-		go func() {
+		})
+		wg.Go(func() {
 			h2 = mgr.getCompletedHeap(int32(i))
-			wg.Done()
-		}()
+		})
 		wg.Wait()
 		require.Same(t, h1, h2, "mutex pointers should be shared for same partition")
 	}
@@ -250,17 +243,14 @@ func Test_commitMgr_mutex_ShouldReturnReferenceToSameInWorkHeapForSamePartition(
 	mgr.mutex(0)
 	for i := range 10000 {
 		wg := sync.WaitGroup{}
-		wg.Add(2)
 		var h1 *offsetHeap
 		var h2 *offsetHeap
-		go func() {
+		wg.Go(func() {
 			h1 = mgr.getInWorkHeap(int32(i))
-			wg.Done()
-		}()
-		go func() {
+		})
+		wg.Go(func() {
 			h2 = mgr.getInWorkHeap(int32(i))
-			wg.Done()
-		}()
+		})
 		wg.Wait()
 		require.Same(t, h1, h2, "mutex pointers should be shared for same partition")
 	}
@@ -272,17 +262,14 @@ func Test_topicCommitMgr_mutex_ShouldReturnReferenceToSameCommitMgrForSameTopic(
 	loopCount := 10000
 	for i := range loopCount {
 		wg := sync.WaitGroup{}
-		wg.Add(2)
 		var h1 *commitMgr
 		var h2 *commitMgr
-		go func() {
+		wg.Go(func() {
 			h1 = mgr.get(strconv.Itoa(i))
-			wg.Done()
-		}()
-		go func() {
+		})
+		wg.Go(func() {
 			h2 = mgr.get(strconv.Itoa(i))
-			wg.Done()
-		}()
+		})
 		wg.Wait()
 		require.Same(t, h1, h2, "mutex pointers should be shared for same partition")
 	}

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
-	"github.com/zillow/zfmt"
 )
 
 const (
@@ -75,16 +74,28 @@ type ConsumerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Formatter is json if not defined
-	Formatter zfmt.FormatterType
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromFormatter(JSONFormatter{}).
+	// Use FromFormatter to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	Marshaler Marshaler
 
-	SchemaRegistry SchemaRegistryConfig
+	// Unmarshal overrides Marshaler.Unmarshal when set. Precedence: Unmarshal > Marshaler > JSON.
+	// Method values from zfmt formatters (e.g. Unmarshal: f.Unmarshal) satisfy this directly.
+	Unmarshal func(data []byte, v any) error `json:"-"`
 
-	// SchemaID defines the schema registered with Confluent schema Registry
-	// Default value is 0, and it implies that both Writer and Reader do not care about schema validation
-	// and should encode/decode the message based on data type provided.
-	// Currently, this only works with SchematizedAvroFormatter
-	SchemaID int
+	// Deprecated: Formatter was removed in v3; set Marshaler or Unmarshal instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Reader rather than
+	// silently falling back to JSON.
+	Formatter string `json:",omitempty"`
+
+	// Deprecated: SchemaRegistry was removed in v3; use module github.com/zillow/zkafka/zkafkasr
+	// and set Marshaler instead (see changelog). Kept as a placeholder so un-updated v2 configs
+	// fail loudly in Client.Reader rather than silently falling back to JSON.
+	SchemaRegistry any `json:",omitempty"`
+
+	// Deprecated: SchemaID was removed in v3; set Marshaler instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Reader rather than
+	// silently falling back to JSON.
+	SchemaID int `json:",omitempty"`
 
 	// Enable kafka transaction, default to false
 	Transaction bool
@@ -122,14 +133,6 @@ type ConsumerTopicConfig struct {
 
 	// DeadLetterTopicConfig allows you to specify a topic for which to write messages which failed during processing to
 	DeadLetterTopicConfig *ProducerTopicConfig
-}
-
-func (p ConsumerTopicConfig) GetFormatter() zfmt.FormatterType {
-	return p.Formatter
-}
-
-func (p ConsumerTopicConfig) GetSchemaID() int {
-	return p.SchemaID
 }
 
 // topics returns a logical slice of the topics specified in the configuration,
@@ -171,18 +174,28 @@ type ProducerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Formatter is json if not defined
-	Formatter zfmt.FormatterType
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromFormatter(JSONFormatter{}).
+	// Use FromFormatter to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	Marshaler Marshaler
 
-	// SchemaRegistry provides details about connecting to a schema registry including URL
-	// as well as others.
-	SchemaRegistry SchemaRegistryConfig
+	// Marshal overrides Marshaler.Marshal when set. Precedence: Marshal > Marshaler > JSON.
+	// Method values from zfmt formatters (e.g. Marshal: f.Marshal) satisfy this directly.
+	Marshal func(v any) ([]byte, error) `json:"-"`
 
-	// SchemaID defines the schema registered with Confluent schema Registry
-	// Default value is 0, and it implies that both Writer and Reader do not care about schema validation
-	// and should encode/decode the message based on data type provided.
-	// Currently, this only works with SchematizedAvroFormatter
-	SchemaID int
+	// Deprecated: Formatter was removed in v3; set Marshaler or Marshal instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Writer rather than
+	// silently falling back to JSON.
+	Formatter string `json:",omitempty"`
+
+	// Deprecated: SchemaRegistry was removed in v3; use module github.com/zillow/zkafka/zkafkasr
+	// and set Marshaler instead (see changelog). Kept as a placeholder so un-updated v2 configs
+	// fail loudly in Client.Writer rather than silently falling back to JSON.
+	SchemaRegistry any `json:",omitempty"`
+
+	// Deprecated: SchemaID was removed in v3; set Marshaler instead (see changelog).
+	// Kept as a placeholder so un-updated v2 configs fail loudly in Client.Writer rather than
+	// silently falling back to JSON.
+	SchemaID int `json:",omitempty"`
 
 	// Enable kafka transaction, default to false
 	Transaction bool
@@ -205,39 +218,17 @@ type ProducerTopicConfig struct {
 	SaslPassword *string
 }
 
-func (p ProducerTopicConfig) GetFormatter() zfmt.FormatterType {
-	return p.Formatter
-}
-
-func (p ProducerTopicConfig) GetSchemaID() int {
-	return p.SchemaID
-}
-
-type SchemaRegistryConfig struct {
-	// URL is the schema registry URL. During serialization and deserialization
-	// schema registry is checked against to confirm schema compatability.
-	URL string
-	// Serialization provides additional information used by schema registry formatters during serialization (data write)
-	Serialization SerializationConfig
-	// Deserialization provides additional information used by schema registry formatters during deserialization (data read)
-	Deserialization DeserializationConfig
-	// SubjectName allows the specification of the SubjectName. If not specified defaults to [topic name strategy](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html#subject-name-strategy)
-	SubjectName string
-}
-
-type SerializationConfig struct {
-	// AutoRegisterSchemas indicates whether new schemas (those that evolve existing schemas or are brand new) should be registered
-	// with schema registry dynamically. This feature is typically not used for production workloads
-	AutoRegisterSchemas bool
-	// Schema is used exclusively by the avro schema registry formatter today. Its necessary to provide proper schema evolution properties
-	// expected by typical use cases.
-	Schema string
-}
-
-type DeserializationConfig struct {
-	// Schema is used exclusively by the avro schema registry formatter today. It's necessary to provide proper schema evolution properties
-	// expected by typical use cases.
-	Schema string
+func validateRemovedV2ConfigFields(formatter string, schemaRegistry any, schemaID int, callbackName string) error {
+	if formatter != "" {
+		return &permError{e: fmt.Errorf("invalid config, Formatter (%q) was removed in v3; set Marshaler or %s instead (see changelog)", formatter, callbackName)}
+	}
+	if schemaRegistry != nil {
+		return &permError{e: errors.New("invalid config, SchemaRegistry was removed in v3; use module github.com/zillow/zkafka/zkafkasr and set Marshaler instead (see changelog)")}
+	}
+	if schemaID != 0 {
+		return &permError{e: fmt.Errorf("invalid config, SchemaID (%d) was removed in v3; set Marshaler instead (see changelog)", schemaID)}
+	}
+	return nil
 }
 
 func getDefaultConsumerTopicConfig(topicConfig *ConsumerTopicConfig) error {
@@ -250,10 +241,17 @@ func getDefaultConsumerTopicConfig(topicConfig *ConsumerTopicConfig) error {
 	if len(topicConfig.topics()) == 0 {
 		return &permError{e: errors.New("invalid config, no topics specified")}
 	}
+	if err := validateRemovedV2ConfigFields(
+		topicConfig.Formatter,
+		topicConfig.SchemaRegistry,
+		topicConfig.SchemaID,
+		"Unmarshal",
+	); err != nil {
+		return err
+	}
 
-	if string(topicConfig.Formatter) == "" {
-		// default to json formatter
-		topicConfig.Formatter = zfmt.JSONFmt
+	if topicConfig.Marshaler == nil {
+		topicConfig.Marshaler = defaultMarshaler()
 	}
 
 	const defaultProcessTimeoutMillis = 60 * 1000
@@ -284,13 +282,20 @@ func getDefaultProducerTopicConfig(topicConfig *ProducerTopicConfig) error {
 	if topicConfig.Topic == "" {
 		return &permError{e: errors.New("invalid config, missing topic name")}
 	}
+	if err := validateRemovedV2ConfigFields(
+		topicConfig.Formatter,
+		topicConfig.SchemaRegistry,
+		topicConfig.SchemaID,
+		"Marshal",
+	); err != nil {
+		return err
+	}
 	if topicConfig.NagleDisable == nil {
 		topicConfig.NagleDisable = new(true)
 	}
 
-	if string(topicConfig.Formatter) == "" {
-		// default to json formatter
-		topicConfig.Formatter = zfmt.JSONFmt
+	if topicConfig.Marshaler == nil {
+		topicConfig.Marshaler = defaultMarshaler()
 	}
 
 	return nil
@@ -394,9 +399,7 @@ func makeProducerConfig(conf Config, topicConfig ProducerTopicConfig) (kafka.Con
 		configMap[deliveryTimeoutMs] = *topicConfig.DeliveryTimeoutMs
 	}
 
-	if topicConfig.LingerMillis >= 0 {
-		configMap[lingerMs] = topicConfig.LingerMillis
-	}
+	configMap[lingerMs] = topicConfig.LingerMillis
 
 	if topicConfig.NagleDisable != nil {
 		configMap[socketNagleDisable] = *topicConfig.NagleDisable

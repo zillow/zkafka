@@ -43,7 +43,7 @@ type KReader struct {
 	topicConfig ConsumerTopicConfig
 	isClosed    bool
 
-	formatter kFormatter
+	marshaler Marshaler
 
 	logger     Logger
 	lifecycle  LifecycleHooks
@@ -55,7 +55,7 @@ type readerArgs struct {
 	cfg              Config
 	cCfg             ConsumerTopicConfig
 	consumerProvider confluentConsumerProvider
-	f                kFormatter
+	marshaler        Marshaler
 	l                Logger
 	prefix           string
 	hooks            LifecycleHooks
@@ -68,7 +68,7 @@ func newReader(args readerArgs) (*KReader, error) {
 	topicConfig := args.cCfg
 	prefix := args.prefix
 	provider := args.consumerProvider
-	formatter := args.f
+	marshaler := args.marshaler
 	logger := args.l
 
 	confluentConfig, err := makeConsumerConfig(conf, topicConfig, prefix)
@@ -80,20 +80,26 @@ func newReader(args readerArgs) (*KReader, error) {
 		return nil, err
 	}
 
+	s := ReaderSettings{
+		Marshaler: marshaler,
+		Unmarshal: topicConfig.Unmarshal,
+	}
+	if s.Marshaler == nil {
+		s.Marshaler = topicConfig.Marshaler
+	}
+	for _, opt := range args.opts {
+		if opt != nil {
+			opt(&s)
+		}
+	}
+
 	r := &KReader{
 		consumer:    consumer,
 		topicConfig: topicConfig,
-		formatter:   formatter,
+		marshaler:   resolveMarshaler(s.Marshaler, nil, s.Unmarshal),
 		logger:      logger,
 		lifecycle:   args.hooks,
 		tCommitMgr:  newTopicCommitMgr(),
-	}
-	s := ReaderSettings{}
-	for _, opt := range args.opts {
-		opt(&s)
-	}
-	if s.formatter != nil {
-		r.formatter = s.formatter
 	}
 	return r, nil
 }
@@ -114,10 +120,7 @@ func (r *KReader) Read(ctx context.Context) (*Message, error) {
 	}
 	kmsg, err := r.consumer.ReadMessage(time.Duration(*r.topicConfig.ReadTimeoutMillis) * time.Millisecond)
 	if err != nil {
-		var v kafka.Error
-		//nolint:gocritic //single switch is okay
-		switch {
-		case errors.As(err, &v):
+		if v, ok := errors.AsType[kafka.Error](err); ok {
 			// timeouts occur (because the assigned partitions aren't being written to, lack of activity, etc.). We'll
 			// log them for debugging purposes
 			if v.Code() == kafka.ErrTimedOut {
@@ -127,7 +130,6 @@ func (r *KReader) Read(ctx context.Context) (*Message, error) {
 				r.logger.Debugw(ctx, "Retryable error occurred", "topics", r.topicConfig.topics(), "error", v)
 				return nil, nil
 			}
-			return nil, fmt.Errorf("failed to read kafka message: %w", err)
 		}
 		return nil, fmt.Errorf("failed to read kafka message: %w", err)
 	}
@@ -188,8 +190,7 @@ func (r *KReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
 	partition := msg.TopicPartition.Partition
 	offset := int64(msg.TopicPartition.Offset)
 	return &Message{
-		Key:            string(msg.Key),
-		isKeyNil:       msg.Key == nil,
+		Key:            messageKey(msg.Key),
 		Headers:        headerMap,
 		Partition:      partition,
 		Topic:          topicName,
@@ -197,7 +198,7 @@ func (r *KReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
 		Offset:         offset,
 		topicPartition: msg.TopicPartition,
 		TimeStamp:      msg.Timestamp,
-		doneFunc: func(ctx context.Context) {
+		DoneFunc: func(ctx context.Context) {
 			c.PushCompleted(msg.TopicPartition)
 			commitOffset := c.TryPop(ctx, partition)
 			if commitOffset == nil {
@@ -225,10 +226,18 @@ func (r *KReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
 				r.logger.Errorw(ctx, "Error storing offsets", "topicName", topicName, "groupID", r.topicConfig.GroupID, "partition", partition, "offset", offset, "error", err)
 			}
 		},
-		value:  msg.Value,
-		fmt:    r.formatter,
-		schema: r.topicConfig.SchemaRegistry.Deserialization.Schema,
+		Value:     msg.Value,
+		Marshaler: r.marshaler,
 	}
+}
+
+// messageKey returns the kafka message key as a string pointer, or nil for a keyless message.
+func messageKey(key []byte) *string {
+	if key == nil {
+		return nil
+	}
+	s := string(key)
+	return &s
 }
 
 // getRebalanceCb returns a callback which can be used during rebalances.
@@ -313,21 +322,14 @@ func getTopicName(topicName *string) string {
 	return topic
 }
 
+// ReaderSettings holds the configuration applied when creating a Reader.
 type ReaderSettings struct {
-	formatter kFormatter
+	Marshaler Marshaler
+	Unmarshal func(data []byte, v any) error
 }
 
-// ReaderOption is a function that modify the KReader configurations
+// ReaderOption is a function that modifies the KReader configuration.
 type ReaderOption func(*ReaderSettings)
-
-// RFormatterOption sets the formatter for this reader
-func RFormatterOption(formatter Formatter) ReaderOption {
-	return func(s *ReaderSettings) {
-		if formatter != nil {
-			s.formatter = zfmtShim{F: formatter}
-		}
-	}
-}
 
 type TopicPartition struct {
 	Partition int32

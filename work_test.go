@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,7 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
-	mock_confluent "github.com/zillow/zkafka/v2/mocks/confluent"
+	mock_confluent "github.com/zillow/zkafka/v3/mocks/confluent"
 	"go.uber.org/mock/gomock"
 )
 
@@ -92,7 +93,9 @@ func TestWork_WithTextMapPropagator_CanOverrideFactoryPropagator(t *testing.T) {
 	w1 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{})
 	require.NotNil(t, w1.p)
 
-	w2 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{}, WithWorkTextMapPropagator(nil))
+	w2 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{}, func(s *WorkSettings) {
+		s.TextMapPropagator = nil
+	})
 	require.Nil(t, w2.p)
 }
 
@@ -214,7 +217,7 @@ func TestWork_ShouldCommitMessagesProperly(t *testing.T) {
 	// we need to be in a concurrent environment so that we can simulate work happening simultaneously and finishing in orders
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
-	work := wf.Create(ConsumerTopicConfig{}, &processor, Speedup(5), WithOnDone(func(ctx context.Context, m *Message, _ error) {
+	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(5), WithOnDone(func(ctx context.Context, m *Message, _ error) {
 		countMtx.Lock()
 		processCount += 1
 		msgTimeStamp = m.TimeStamp
@@ -347,7 +350,7 @@ func TestWork_CommitManagerIsEmptyAfterAllProcessingCompletes(t *testing.T) {
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
 	gopoolsize := 100
-	work := wf.Create(ConsumerTopicConfig{}, &processor, Speedup(uint16(gopoolsize)), WithOnDone(func(_ context.Context, _ *Message, _ error) {
+	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint16(gopoolsize)), WithOnDone(func(_ context.Context, _ *Message, _ error) {
 		countMtx.Lock()
 		processCount.Add(1)
 		countMtx.Unlock()
@@ -359,27 +362,10 @@ func TestWork_CommitManagerIsEmptyAfterAllProcessingCompletes(t *testing.T) {
 		work.Run(ctx, nil)
 	}()
 
-	// we want to wait until all our input messages have been processed.
-	sig := make(chan struct{})
-	go func() {
-		for {
-			if processCount.Load() == int64(len(inputs)) {
-				sig <- struct{}{}
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
-
-	// However, if there's a bug in our test (or code) this might never occur.
-	// We'll use this select case to specify a timeout for our tests
-	select {
-	case <-time.After(time.Second * 10):
-		cancel()
-		require.Fail(t, "test did not complete in expected time")
-	case <-sig:
-		cancel()
-		break
-	}
+	// wait until all our input messages have been processed
+	require.Eventually(t, func() bool { return processCount.Load() == int64(len(inputs)) }, 10*time.Second, time.Millisecond,
+		"test did not complete in expected time")
+	cancel()
 
 	for partition := range partitionCount {
 		c := r.tCommitMgr.get(topicName)
@@ -471,10 +457,10 @@ func TestWork_WithDoneWithContext(t *testing.T) {
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
 	gopoolsize := 100
-	work := wf.Create(ConsumerTopicConfig{}, &processor, Speedup(uint16(gopoolsize)), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
+	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint16(gopoolsize)), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
 		countMtx.Lock()
 		processCount.Add(1)
-		msgsSeen[msg.Key] = true // Mark this context as seen
+		msgsSeen[derefKey(msg.Key)] = true // Mark this context as seen
 		countMtx.Unlock()
 	}))
 	work.reader = &r
@@ -484,13 +470,8 @@ func TestWork_WithDoneWithContext(t *testing.T) {
 		work.Run(ctx, nil)
 	}()
 
-	// we want to wait until all our input messages have been processed.
-	for {
-		if processCount.Load() == int64(len(inputs)) {
-			break
-		}
-		time.Sleep(time.Microsecond * 100)
-	}
+	// wait until all our input messages have been processed
+	require.Eventually(t, func() bool { return processCount.Load() == int64(len(inputs)) }, 10*time.Second, 100*time.Microsecond)
 
 	// Make sure all messages were processed
 	for _, i := range inputs {
@@ -509,33 +490,32 @@ func Test_busyLoopBreaker_waitRespectsMaxPause(t *testing.T) {
 	<-blocker
 }
 
-// Test_busyLoopBreaker_waitRespectsRelease asserts that calling release() cancels that wait occurring at the wait() site
+// Test_busyLoopBreaker_waitRespectsRelease asserts that calling release() ends a wait occurring at the wait() site.
+// It runs in a synctest bubble, so the fake clock can't reach maxPause while the test goroutine is running: only
+// release() can unblock the waiter.
 func Test_busyLoopBreaker_waitRespectsRelease(t *testing.T) {
-	defer recoverThenFail(t)
-	blb := busyLoopBreaker{
-		mtx:      sync.Mutex{},
-		maxPause: time.Second * 100,
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// arrange
+		blb := busyLoopBreaker{maxPause: 100 * time.Second}
+		finished := make(chan struct{})
+		go func() {
+			blocker, _ := blb.wait()
+			<-blocker
+			close(finished)
+		}()
+		synctest.Wait() // the goroutine is now blocked at the wait() site
 
-	// call blb.Wait() and only once it relinquishes that wait will we signal that its finished.
-	// This signal can be used versus a timeout to assert
-	blbFinishedWait := make(chan struct{})
-	go func() {
-		blocker, _ := blb.wait()
-		<-blocker
-		blbFinishedWait <- struct{}{}
-	}()
+		// act
+		blb.release()
+		synctest.Wait()
 
-	// wait a moment, so we can approximately guarantee that blb.wait has been called
-	time.Sleep(time.Millisecond * 100)
-	blb.release()
-
-	select {
-	case <-time.After(time.Second * 5):
-		t.Fatalf("Test reached timeout of 5 seconds. blb.Release() method didnt return from blb.wait() site")
-	case <-blbFinishedWait:
-		break
-	}
+		// assert
+		select {
+		case <-finished:
+		default:
+			t.Fatal("blb.release() did not return from the blb.wait() site")
+		}
+	})
 }
 
 func Test_ShouldNotCircuitBreak(t *testing.T) {
@@ -617,10 +597,10 @@ func Test_selectPartitionIndex_SelectsDifferentForDifferentInputsSometimes(t *te
 	for range 10 {
 		str1 := uuid.NewString()
 		str2 := uuid.NewString()
-		index1, err := selectPartitionIndex(str1, false, 10)
+		index1, err := selectPartitionIndex(&str1, 10)
 		require.NoError(t, err)
 
-		index2, err := selectPartitionIndex(str2, false, 10)
+		index2, err := selectPartitionIndex(&str2, 10)
 		require.NoError(t, err)
 		// break early, because we got generated different indexes for different inputs
 		if index1 != index2 {
@@ -633,10 +613,10 @@ func Test_selectPartitionIndex_SelectsDifferentForDifferentInputsSometimes(t *te
 
 func Test_selectPartitionIndex_SelectsDifferentForEmptyStringWithNilKeySometimes(t *testing.T) {
 	for range 10 {
-		index1, err := selectPartitionIndex("", true, 10)
+		index1, err := selectPartitionIndex(nil, 10)
 		require.NoError(t, err)
 
-		index2, err := selectPartitionIndex("", true, 10)
+		index2, err := selectPartitionIndex(nil, 10)
 		require.NoError(t, err)
 		// break early, because we got generated different indexes for different inputs
 		if index1 != index2 {
@@ -649,10 +629,10 @@ func Test_selectPartitionIndex_SelectsDifferentForEmptyStringWithNilKeySometimes
 
 func Test_selectPartitionIndex_SelectsSamePartitionWithEmptyKey(t *testing.T) {
 	for range 10 {
-		index1, err := selectPartitionIndex("", false, 10)
+		index1, err := selectPartitionIndex(new(""), 10)
 		require.NoError(t, err)
 
-		index2, err := selectPartitionIndex("", false, 10)
+		index2, err := selectPartitionIndex(new(""), 10)
 		require.NoError(t, err)
 
 		require.Equal(t, index1, index2, "Expected that an empty string key always selects the same partition")
@@ -722,7 +702,7 @@ func Fuzz_selectPartitionIndexAlwaysReturnsErrorWhenPartitionCountIsNotPositive(
 		if max > 0 {
 			t.Skip()
 		}
-		_, err := selectPartitionIndex(s, false, max)
+		_, err := selectPartitionIndex(&s, max)
 		require.Error(t, err)
 	})
 }
@@ -733,7 +713,7 @@ func Fuzz_selectPartitionIndexNeverReturnsErrorWhenPartitionCountIsPositive(f *t
 		if max < 1 {
 			t.Skip()
 		}
-		index, err := selectPartitionIndex(s, false, max)
+		index, err := selectPartitionIndex(&s, max)
 		require.NoError(t, err)
 		require.Less(t, index, max)
 	})
@@ -742,9 +722,9 @@ func Fuzz_selectPartitionIndexNeverReturnsErrorWhenPartitionCountIsPositive(f *t
 func Fuzz_selectPartitionIndexReturnsSameIndexForSameString(f *testing.F) {
 	f.Add("hello")
 	f.Fuzz(func(t *testing.T, s string) {
-		index1, err := selectPartitionIndex(s, false, 10)
+		index1, err := selectPartitionIndex(&s, 10)
 		require.NoError(t, err)
-		index2, err := selectPartitionIndex(s, false, 10)
+		index2, err := selectPartitionIndex(&s, 10)
 		require.NoError(t, err)
 		require.Equal(t, index1, index2, "Selected index should be the same for the same string")
 	})
@@ -759,7 +739,7 @@ func Fuzz_AnySpeedupInputAlwaysCreatesABufferedChannel(f *testing.F) {
 	f.Fuzz(func(t *testing.T, speedup uint16) {
 		wf := NewWorkFactory(FakeClient{})
 		p := timeDelayProcessor{}
-		w := wf.Create(ConsumerTopicConfig{}, &p, Speedup(speedup))
+		w := wf.Create(ConsumerTopicConfig{}, &p, WithSpeedup(speedup))
 		require.Greater(t, cap(w.messageBuffer), 0)
 	})
 }
@@ -826,3 +806,100 @@ func (p *fakeProcessor) Process(ctx context.Context, msg *Message) error {
 	}
 	return nil
 }
+
+func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
+	t.Run("caller option observes and can modify topicConfig DeadLetterTopicConfig", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		mockReader := &KReader{
+			tCommitMgr:  newTopicCommitMgr(),
+			consumer:    mock_confluent.NewMockKafkaConsumer(ctrl),
+			topicConfig: ConsumerTopicConfig{ReadTimeoutMillis: new(1)},
+			logger:      NoopLogger{},
+		}
+		var capturedWriterCfg ProducerTopicConfig
+		fakeClient := &recordingClient{
+			r: mockReader,
+			onWriter: func(cfg ProducerTopicConfig) {
+				capturedWriterCfg = cfg
+			},
+		}
+
+		var seenBeforeOverride *DeadLetterSettings
+		wf := NewWorkFactory(fakeClient)
+		work := wf.Create(
+			ConsumerTopicConfig{
+				ClientID: "c",
+				GroupID:  "g",
+				Topic:    "main-topic",
+				DeadLetterTopicConfig: &ProducerTopicConfig{
+					ClientID: "dlt-client",
+					Topic:    "orig-dlt",
+				},
+			},
+			&fakeProcessor{},
+			func(s *WorkSettings) {
+				if s.DeadLetter != nil {
+					cp := *s.DeadLetter
+					seenBeforeOverride = &cp
+					s.DeadLetter.Topic.Topic = "overridden-dlt"
+				}
+			},
+		)
+
+		require.NotNil(t, seenBeforeOverride)
+		require.Equal(t, "orig-dlt", seenBeforeOverride.Topic.Topic)
+		require.NotEmpty(t, work.onDones)
+
+		// Trigger the DLT onDone hook with an error so it lazily fetches the DLT writer.
+		work.onDones[len(work.onDones)-1](t.Context(), &Message{Value: []byte("bad")}, errors.New("boom"))
+		require.Equal(t, "overridden-dlt", capturedWriterCfg.Topic)
+	})
+
+	t.Run("caller option can clear seeded DeadLetter", func(t *testing.T) {
+		wf := NewWorkFactory(FakeClient{})
+		work := wf.Create(
+			ConsumerTopicConfig{
+				ClientID: "c",
+				GroupID:  "g",
+				Topic:    "main-topic",
+				DeadLetterTopicConfig: &ProducerTopicConfig{
+					ClientID: "dlt-client",
+					Topic:    "orig-dlt",
+				},
+			},
+			&fakeProcessor{},
+			func(s *WorkSettings) {
+				s.DeadLetter = nil
+			},
+		)
+		require.Empty(t, work.onDones)
+	})
+}
+
+func TestWork_WithDisableCircuitBreaker_BoolToggle(t *testing.T) {
+	wf := NewWorkFactory(FakeClient{})
+
+	wDisabled := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true))
+	require.True(t, wDisabled.disableCb)
+
+	wReenabled := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true), WithDisableCircuitBreaker(false))
+	require.False(t, wReenabled.disableCb)
+}
+
+type recordingClient struct {
+	r        Reader
+	onWriter func(ProducerTopicConfig)
+}
+
+func (c *recordingClient) Reader(_ context.Context, _ ConsumerTopicConfig, _ ...ReaderOption) (Reader, error) {
+	return c.r, nil
+}
+
+func (c *recordingClient) Writer(_ context.Context, cfg ProducerTopicConfig, _ ...WriterOption) (Writer, error) {
+	if c.onWriter != nil {
+		c.onWriter(cfg)
+	}
+	return nil, errors.New("not needed")
+}
+
+func (c *recordingClient) Close() error { return nil }

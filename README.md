@@ -7,7 +7,9 @@
 
 ## Install
 
-`go get -u github.com/zillow/zkafka/v2`
+`go get -u github.com/zillow/zkafka/v3`
+
+Upgrading from v2? Marshaler selection, schema registry support, `Message` and write options changed in 3.0.0; see the migration notes in [changelog.md](changelog.md).
 
 ## About
 
@@ -98,7 +100,7 @@ That's done for brevity in the readme, production use cases should take advantag
 `zkafka.Work` supports a concept called `virtual partitions`. This extends
 the Kafka `partition` concept. Message ordering is guaranteed within a Kafka partition,
 and the same holds true for a `virtual partition`. Every `zkafka.Work` object manages a pool
-of goroutines called processors (1 by default and controlled by the `zkafka.Speedup(n int)` option).
+of goroutines called processors (1 by default and controlled by the `zkafka.WithSpeedup(n uint16)` option).
 Each processor reads from a goroutine channel called a `virtual partition`.
 When a message is read by the reader, it is assigned to one of the virtual partitions based on `hash(message.Key) % virtual partition count`.
 This follows the same mechanism used by Kafka. With this strategy, a message with the same key will be assigned
@@ -106,7 +108,7 @@ to the same virtual partition.
 
 This allows for another layer of scalability. To increase throughput and maintain the same
 message ordering guarantees, there is no longer a need to increase the Kafka partition count (which can be operationally challenging).
-Instead, you can use `zkafka.Speedup()` to increase the virtual partition count.
+Instead, you can use `zkafka.WithSpeedup()` to increase the virtual partition count.
 
 ```shell
 // sets up Kafka broker locally
@@ -120,9 +122,10 @@ make example-worker
 #### Configurable Dead Letter Topics
 
 A `zkafka.Work` instance can be configured to write to a Dead Letter Topic (DLT) when message processing fails.
-This can be accomplished with the `zkafka.WithDeadLetterTopic()` option. Or, more conveniently, can be controlled by adding
-a non nil value to the `zkafka.ConsumerTopicConfig` `DeadLetterTopic` field. Minimally, the topic name of the (dead letter topic)
-must be specified (when specified via configuration, no clientID need be specified, as the encompassing consumer topic configs client id will be used).
+This can be controlled by setting `DeadLetterTopicConfig` on `zkafka.ConsumerTopicConfig` (which seeds
+`WorkSettings.DeadLetter` before caller `WorkOption`s run), or by setting `WorkSettings.DeadLetter` directly in a
+`WorkOption`. Minimally, the topic name of the dead letter topic must be specified (when specified via configuration,
+no clientID need be specified, as the encompassing consumer topic config's client id will be used).
 
 ```go 
      zkafka.ConsumerTopicConfig{
@@ -268,19 +271,106 @@ as well as transient errors blocking future message processing. Use dead letteri
 special processing of these messages.
 
 
-### SchemaRegistry Support:
+### Marshalers
 
-zkafka supports schema registry. It extends `zfmt` to enable this adding three `zfmt.FormatterType`:
+Every reader and writer owns a `zkafka.Marshaler`, which converts between Go values and the bytes of the Kafka
+message value. It is set in code through the `Marshaler` field of `ProducerTopicConfig` / `ConsumerTopicConfig`.
+When the field is nil, `zkafka.FromFormatter(zkafka.JSONFormatter{})` (`encoding/json`) is used.
+
+A `Marshaler` receives the topic with each value, which schema registry marshalers need. Most formatters don't,
+and implement the simpler `zkafka.Formatter` instead:
+
+```go
+Marshal(v any) ([]byte, error)
+Unmarshal(b []byte, v any) error
 ```
-    AvroSchemaRegistry zfmt.FormatterType = "avro_schema_registry"
-	ProtoSchemaRegistry zfmt.FormatterType = "proto_schema_registry"
-	JSONSchemaRegistry zfmt.FormatterType = "json_schema_registry"
+
+`zkafka.FromFormatter` adapts a `Formatter` to a `Marshaler`. The formatters in [zfmt](https://github.com/zillow/zfmt)
+(`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`) are all formatters, as is anything you write with those two methods:
+
+```go
+import "github.com/zillow/zfmt/zfmtproto"
+
+pcfg := zkafka.ProducerTopicConfig{
+   ClientID:  "myclientid",
+   Topic:     "mytopic",
+   Marshaler: zkafka.FromFormatter(zfmtproto.RawFormatter{}),
+}
 ```
 
-This can be used in ProducerTopicConfig/ConsumerTopicConfig just like the others. Examples have been added 
-`example/producer_avro` and `example/worker_avro` which demonstrate the additional configuration (mostly there to enable the
-schema registry communication that's required)
+For one-direction or ad-hoc serialization, `ProducerTopicConfig.Marshal` (`func(v any) ([]byte, error)`) and
+`ConsumerTopicConfig.Unmarshal` (`func(data []byte, v any) error`) override `Marshaler` when set. The resolution
+order is `callback > Marshaler > JSON`, and `zfmt` method values satisfy them directly:
 
+```go
+f := zfmtproto.RawFormatter{}
+ccfg := zkafka.ConsumerTopicConfig{
+   ClientID:  "myclientid",
+   GroupID:   "mygroup",
+   Topic:     "mytopic",
+   Unmarshal: f.Unmarshal,
+}
+```
+
+To override for a single reader or writer call, pass a `ReaderOption` (`func(*zkafka.ReaderSettings)`) or
+`WriterOption` (`func(*zkafka.WriterSettings)`).
+
+The `zkafka` module itself imports no serialization library beyond `encoding/json`, so a service that only sends
+JSON doesn't link protobuf or avro. Schema registry support lives in the separate `github.com/zillow/zkafka/zkafkasr`
+module, which pulls those in only for services that depend on it.
+
+#### Schema Registry Support
+
+Module `github.com/zillow/zkafka/zkafkasr` provides marshalers that speak to Confluent schema registry,
+prefixing each payload with the registered schema ID: `zkafkasr.NewAvroMarshaler`, `zkafkasr.NewProtoMarshaler`
+and `zkafkasr.NewJSONMarshaler`. Each takes a `zkafkasr.Config` and returns an error for an invalid one, such as a
+missing URL or an avro schema that doesn't parse, so misconfiguration surfaces at startup:
+
+```go
+import "github.com/zillow/zkafka/zkafkasr"
+
+marshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
+   URL:             "http://localhost:8081",
+   Deserialization: zkafkasr.DeserializationConfig{Schema: eventSchema},
+})
+if err != nil {
+   return err
+}
+ccfg := zkafka.ConsumerTopicConfig{
+   ClientID:  "myclientid",
+   GroupID:   "mygroup",
+   Topic:     "mytopic",
+   Marshaler: marshaler,
+}
+```
+
+When `Config.Client` is nil, `zkafkasr` shares one `schemaregistry.Client` (and its schema/ID caches) per `URL`
+across marshalers. Set `Config.Client` to supply your own client instance (for example with custom auth or TLS).
+
+The avro marshaler writes with `Serialization.Schema` and reads into `Deserialization.Schema`, resolving each
+message's writer schema against it so compatible schema evolution works. It encodes with
+[confluent-avro-go](https://github.com/confluentinc/confluent-avro-go), so Go types should carry `avro` struct
+tags; types generated by its `avrogen` work best. The protobuf and JSON schema marshalers derive the schema from the
+Go type and ignore the `Schema` fields.
+
+`example/producer_avro` and `example/worker_avro` demonstrate the full configuration.
+
+### Testing
+
+`zkafka.Message` has public fields, so tests build messages directly. `Decode` uses the message's `Marshaler`, or
+JSON when it is nil, and `Done` calls `DoneFunc` when it is set:
+
+```go
+msg := &zkafka.Message{
+   Key:   new("order-1"),
+   Topic: "orders",
+   Value: []byte(`{"id":"order-1"}`),
+}
+```
+
+`zkafka.FakeClient` implements `ClientProvider` around your own `Reader` and `Writer`, for use with a work factory.
+`Writer` implementations, such as an in-memory fake, can read the options a caller passed with
+`zkafka.NewWriteSettings(opts...)`, whose fields (for example `Headers`) are exported.
 
 ### Consumer/Producer Configuration
 

@@ -6,8 +6,8 @@ import (
 	"math/rand"
 	"time"
 
-	"github.com/zillow/zfmt"
-	"github.com/zillow/zkafka/v2"
+	"github.com/zillow/zfmt/zfmtjson"
+	"github.com/zillow/zkafka/v3"
 )
 
 func main() {
@@ -17,7 +17,7 @@ func main() {
 	}).Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  "example",
 		Topic:     "zkafka-example-topic",
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zfmtjson.Formatter{}),
 	})
 	randomNames := []string{"stewy", "lydia", "asif", "mike", "justin"}
 	if err != nil {

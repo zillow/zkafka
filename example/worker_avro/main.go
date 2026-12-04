@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/zillow/zkafka/v2"
+	"github.com/zillow/zkafka/v3"
+	"github.com/zillow/zkafka/zkafkasr"
 )
 
 //go:embed event.avsc
@@ -27,6 +28,20 @@ func main() {
 	// (this commits completed work, and informs the broker that this consumer is leaving the group which yields a faster rebalance)
 	defer client.Close()
 
+	// The schema registry marshaler is built up front, so a bad config (no URL, an invalid schema) fails here
+	// rather than when the first message is decoded.
+	marshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
+		URL: "http://localhost:8081",
+		Deserialization: zkafkasr.DeserializationConfig{
+			// When using avro schema registry, you must specify the schema to read into. In this case,
+			// the schema used to generate the golang type is used.
+			Schema: eventSchema,
+		},
+	})
+	if err != nil {
+		log.Panic(err)
+	}
+
 	topicConfig := zkafka.ConsumerTopicConfig{
 		// ClientID is used for caching inside zkafka, and observability within streamz dashboards. But it's not an important
 		// part of consumer group semantics. A typical convention is to use the service name executing the kafka worker
@@ -38,18 +53,9 @@ func main() {
 		GroupID: uuid.NewString(),
 		//GroupID: "zkafka/example/example-consumer",
 		Topic: "zkafka-example-topic",
-		// The formatter is registered internally to the `zkafka.Message` and used when calling `msg.Decode()`
-		// string fmt can be used for both binary and pure strings encoded in the value field of the kafka message. Other options include
-		// json, proto, avro, etc.
-		Formatter: zkafka.AvroSchemaRegistry,
-		SchemaRegistry: zkafka.SchemaRegistryConfig{
-			URL: "http://localhost:8081",
-			Deserialization: zkafka.DeserializationConfig{
-				// When using avro schema registry, you must specify the schema. In this case,
-				// the schema used to generate the golang type is used.
-				Schema: eventSchema,
-			},
-		},
+		// The marshaler decodes each message's value when the processor calls msg.Decode(). Here it is the schema
+		// registry avro marshaler; zkafka.FromFormatter wraps a plain formatter such as a zfmt formatter instead.
+		Marshaler: marshaler,
 		AdditionalProps: map[string]any{
 			// only important the first time a consumer group connects. Subsequent connections will start
 			// consuming messages
@@ -71,7 +77,7 @@ func main() {
 	wf := zkafka.NewWorkFactory(client)
 	// Register a processor which is executed per message.
 	// Speedup is used to create multiple processor goroutines. Order is still maintained with this setup by way of `virtual partitions`
-	work := wf.CreateWithFunc(topicConfig, Process, zkafka.Speedup(1))
+	work := wf.CreateWithFunc(topicConfig, Process, zkafka.WithSpeedup(1))
 	if err := work.Run(ctx, shutdown); err != nil {
 		log.Panic(err)
 	}
@@ -81,8 +87,8 @@ func Process(_ context.Context, msg *zkafka.Message) error {
 	// sleep to simulate random amount of work
 	time.Sleep(100 * time.Millisecond)
 
-	// The DummyEvent type is generated using `hamba/avro` (see make). This is the preferred generation for
-	// `formatter=zkafka.AvroSchemaRegistry` because the underlying deserializer uses the avro tags on the generated struct
+	// The DummyEvent type is generated with confluent-avro-go's avrogen (see make gen). zkafkasr's avro
+	// marshaler decodes with confluent-avro-go, which uses the avro tags on the generated struct
 	// to properly connect the schema and struct
 	event := DummyEvent{}
 	err := msg.Decode(&event)

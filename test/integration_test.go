@@ -16,8 +16,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"github.com/zillow/zfmt"
-	"github.com/zillow/zkafka/v2"
+	"github.com/zillow/zkafka/v3"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/sync/errgroup"
@@ -53,27 +52,27 @@ func TestKafkaClientsCanReadOwnWritesAndBehaveProperlyAfterRestart(t *testing.T)
 
 	client := zkafka.NewClient(
 		zkafka.Config{BootstrapServers: []string{bootstrapServer}},
-		zkafka.LoggerOption(stdLogger{}),
+		zkafka.WithClientLogger(stdLogger{}),
 		zkafka.WithClientTextMapPropagator(fakeTextMapPropagator{
 			inject: func(ctx context.Context, carrier propagation.TextMapCarrier) {
 				carrier.Set("kobe", "bryant")
 			},
 		}),
-		zkafka.WithClientTracerProviderOption(noop.NewTracerProvider()),
+		zkafka.WithClientTracerProvider(noop.NewTracerProvider()),
 	)
 	defer func() { require.NoError(t, client.Close()) }()
 
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  fmt.Sprintf("writer1-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 	require.NoError(t, err)
 
 	writer2, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  fmt.Sprintf("writer2-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	}, func(settings *zkafka.WriterSettings) {
 		settings.DisableTracePropagation = true
 	})
@@ -82,7 +81,7 @@ func TestKafkaClientsCanReadOwnWritesAndBehaveProperlyAfterRestart(t *testing.T)
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID:  fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		GroupID:   groupID,
 		AdditionalProps: map[string]any{
 			"auto.offset.reset": "earliest",
@@ -237,13 +236,13 @@ func Test_RebalanceDoesntCauseDuplicateMessages(t *testing.T) {
 			l := stdLogger{}
 			wclient := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}})
 			defer func() { require.NoError(t, wclient.Close()) }()
-			client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(l))
+			client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(l))
 			defer func() { require.NoError(t, client.Close()) }()
 
 			writer, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 				ClientID:  fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 				Topic:     topic,
-				Formatter: zfmt.JSONFmt,
+				Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 			})
 			require.NoError(t, err)
 
@@ -265,7 +264,7 @@ func Test_RebalanceDoesntCauseDuplicateMessages(t *testing.T) {
 			cTopicCfg1 := zkafka.ConsumerTopicConfig{
 				ClientID:  fmt.Sprintf("reader-%s-%s", t.Name(), tc.name),
 				Topic:     topic,
-				Formatter: zfmt.JSONFmt,
+				Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 				GroupID:   groupID,
 				AdditionalProps: map[string]any{
 					"auto.offset.reset": "earliest",
@@ -424,7 +423,7 @@ func Test_WithMultipleTopics_RebalanceDoesntCauseDuplicateMessages(t *testing.T)
 			writer1, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 				ClientID:            fmt.Sprintf("writer1-%s-%s", t.Name(), tc.name),
 				Topic:               topic1,
-				Formatter:           zfmt.JSONFmt,
+				Marshaler:           zkafka.FromFormatter(zkafka.JSONFormatter{}),
 				RequestRequiredAcks: new("0"),
 				EnableIdempotence:   new(false),
 			})
@@ -433,7 +432,7 @@ func Test_WithMultipleTopics_RebalanceDoesntCauseDuplicateMessages(t *testing.T)
 			writer2, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 				ClientID:            fmt.Sprintf("writer2-%s-%s", t.Name(), tc.name),
 				Topic:               topic2,
-				Formatter:           zfmt.JSONFmt,
+				Marshaler:           zkafka.FromFormatter(zkafka.JSONFormatter{}),
 				RequestRequiredAcks: new("0"),
 				EnableIdempotence:   new(false),
 			})
@@ -457,14 +456,14 @@ func Test_WithMultipleTopics_RebalanceDoesntCauseDuplicateMessages(t *testing.T)
 			cTopicCfg1 := zkafka.ConsumerTopicConfig{
 				ClientID:  fmt.Sprintf("dltReader-%s-%s", t.Name(), tc.name),
 				Topics:    []string{topic1, topic2},
-				Formatter: zfmt.JSONFmt,
+				Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 				GroupID:   groupID,
 				AdditionalProps: map[string]any{
 					"auto.offset.reset": "earliest",
 				},
 			}
 
-			client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(l))
+			client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(l))
 			defer func() { require.NoError(t, client.Close()) }()
 
 			wf := zkafka.NewWorkFactory(client, zkafka.WithLogger(l))
@@ -599,7 +598,7 @@ func Test_WithConcurrentProcessing_RebalanceDoesntCauseDuplicateMessages(t *test
 			writer, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 				ClientID:            fmt.Sprintf("writer-%s-%s", t.Name(), tc.name),
 				Topic:               topic,
-				Formatter:           zfmt.JSONFmt,
+				Marshaler:           zkafka.FromFormatter(zkafka.JSONFormatter{}),
 				RequestRequiredAcks: new("0"),
 				EnableIdempotence:   new(false),
 			})
@@ -621,14 +620,14 @@ func Test_WithConcurrentProcessing_RebalanceDoesntCauseDuplicateMessages(t *test
 			cTopicCfg1 := zkafka.ConsumerTopicConfig{
 				ClientID:  fmt.Sprintf("dltReader-%s-%s", t.Name(), tc.name),
 				Topic:     topic,
-				Formatter: zfmt.JSONFmt,
+				Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 				GroupID:   groupID,
 				AdditionalProps: map[string]any{
 					"auto.offset.reset": "earliest",
 				},
 			}
 
-			client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(l))
+			client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(l))
 			defer func() { require.NoError(t, client.Close()) }()
 
 			wf := zkafka.NewWorkFactory(client, zkafka.WithLogger(l))
@@ -639,7 +638,7 @@ func Test_WithConcurrentProcessing_RebalanceDoesntCauseDuplicateMessages(t *test
 				return len(processor1.ProcessedMessages()) > 3 && len(processor2.ProcessedMessages()) > 3
 			}
 			ctx1, cancel1 := context.WithCancel(ctx)
-			work1 := wf.Create(cTopicCfg1, processor1, zkafka.Speedup(5),
+			work1 := wf.Create(cTopicCfg1, processor1, zkafka.WithSpeedup(5),
 				zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 					if breakProcessingCondition() {
 						cancel1()
@@ -649,7 +648,7 @@ func Test_WithConcurrentProcessing_RebalanceDoesntCauseDuplicateMessages(t *test
 			cTopicCfg2 := cTopicCfg1
 			cTopicCfg2.ClientID += "-2"
 			ctx2, cancel2 := context.WithCancel(ctx)
-			work2 := wf.Create(cTopicCfg2, processor2, zkafka.Speedup(5),
+			work2 := wf.Create(cTopicCfg2, processor2, zkafka.WithSpeedup(5),
 				zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 					if breakProcessingCondition() {
 						cancel2()
@@ -726,13 +725,13 @@ func Test_AssignmentsReflectsConsumerAssignments(t *testing.T) {
 	wclient := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}})
 	defer func() { require.NoError(t, wclient.Close()) }()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(l))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(l))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	writer, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 
 	require.NoError(t, err)
@@ -755,7 +754,7 @@ func Test_AssignmentsReflectsConsumerAssignments(t *testing.T) {
 	cTopicCfg1 := zkafka.ConsumerTopicConfig{
 		ClientID:  fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		GroupID:   groupID,
 		// use increase readtimeout so less likely for reader1 to finish processing before r2 joins.
 		ReadTimeoutMillis: new(5000),
@@ -844,13 +843,13 @@ func Test_UnfinishableWorkDoesntBlockWorkIndefinitely(t *testing.T) {
 	l := stdLogger{}
 	wclient := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}})
 	defer func() { require.NoError(t, wclient.Close()) }()
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(l))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(l))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	writer, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:            fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:               topic,
-		Formatter:           zfmt.JSONFmt,
+		Marshaler:           zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		RequestRequiredAcks: new("0"),
 		EnableIdempotence:   new(false),
 	})
@@ -871,7 +870,7 @@ func Test_UnfinishableWorkDoesntBlockWorkIndefinitely(t *testing.T) {
 	cTopicCfg1 := zkafka.ConsumerTopicConfig{
 		ClientID:          fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:             topic,
-		Formatter:         zfmt.JSONFmt,
+		Marshaler:         zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		GroupID:           groupID,
 		ReadTimeoutMillis: new(5000),
 		AdditionalProps: map[string]any{
@@ -937,7 +936,7 @@ func Test_KafkaClientsCanWriteToTheirDeadLetterTopic(t *testing.T) {
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	ctx := context.Background()
@@ -945,14 +944,14 @@ func Test_KafkaClientsCanWriteToTheirDeadLetterTopic(t *testing.T) {
 	writer, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 	require.NoError(t, err)
 
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{
 		ClientID:  fmt.Sprintf("worker-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		GroupID:   groupID,
 		AdditionalProps: map[string]any{
 			"auto.offset.reset": "earliest",
@@ -960,7 +959,7 @@ func Test_KafkaClientsCanWriteToTheirDeadLetterTopic(t *testing.T) {
 		DeadLetterTopicConfig: &zkafka.ProducerTopicConfig{
 			ClientID:  fmt.Sprintf("dltWriter-%s-%s", t.Name(), uuid.NewString()),
 			Topic:     dlt,
-			Formatter: zfmt.JSONFmt,
+			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		},
 	}
 
@@ -996,7 +995,7 @@ func Test_KafkaClientsCanWriteToTheirDeadLetterTopic(t *testing.T) {
 		ClientID:          fmt.Sprintf("reader-for-test-%s-%s", t.Name(), uuid.NewString()),
 		GroupID:           uuid.NewString(),
 		Topic:             dlt,
-		Formatter:         zfmt.JSONFmt,
+		Marshaler:         zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		ReadTimeoutMillis: new(15000),
 		AdditionalProps: map[string]any{
 			"auto.offset.reset": "earliest",
@@ -1036,7 +1035,7 @@ func Test_WorkDelay_GuaranteesProcessingDelayedAtLeastSpecifiedDelayDurationFrom
 	l := stdLogger{}
 	wclient := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}})
 	defer func() { require.NoError(t, wclient.Close()) }()
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(l))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(l))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	processDelayMillis := 2000
@@ -1044,7 +1043,7 @@ func Test_WorkDelay_GuaranteesProcessingDelayedAtLeastSpecifiedDelayDurationFrom
 	cTopicCfg1 := zkafka.ConsumerTopicConfig{
 		ClientID:           fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:              topic,
-		Formatter:          zfmt.JSONFmt,
+		Marshaler:          zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		GroupID:            groupID,
 		ProcessDelayMillis: &processDelayMillis,
 		AdditionalProps: map[string]any{
@@ -1082,7 +1081,7 @@ func Test_WorkDelay_GuaranteesProcessingDelayedAtLeastSpecifiedDelayDurationFrom
 	writer, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 	require.NoError(t, err)
 
@@ -1139,13 +1138,13 @@ func Test_WorkDelay_DoesntHaveDurationStackEffect(t *testing.T) {
 	l := stdLogger{}
 	wclient := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}})
 	defer func() { require.NoError(t, wclient.Close()) }()
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(l))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(l))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	writer, err := wclient.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 	require.NoError(t, err)
 
@@ -1167,7 +1166,7 @@ func Test_WorkDelay_DoesntHaveDurationStackEffect(t *testing.T) {
 	cTopicCfg1 := zkafka.ConsumerTopicConfig{
 		ClientID:           fmt.Sprintf("reader-%s-%s", t.Name(), uuid.NewString()),
 		Topic:              topic,
-		Formatter:          zfmt.JSONFmt,
+		Marshaler:          zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		GroupID:            groupID,
 		ProcessDelayMillis: &processDelayMillis,
 		AdditionalProps: map[string]any{
@@ -1250,7 +1249,7 @@ func Test_DeadletterClientDoesntCollideWithProducer(t *testing.T) {
 
 	groupID := uuid.NewString()
 
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.LoggerOption(stdLogger{}))
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}}, zkafka.WithClientLogger(stdLogger{}))
 	defer func() { require.NoError(t, client.Close()) }()
 
 	writer, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
@@ -1290,22 +1289,24 @@ func Test_DeadletterClientDoesntCollideWithProducer(t *testing.T) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	msgCount := atomic.Int64{}
-	wf := zkafka.NewWorkFactory(client, zkafka.WithWorkLifecycleHooks(zkafka.LifecycleHooks{
-		PostProcessing: func(ctx context.Context, meta zkafka.LifecyclePostProcessingMeta) error {
-			if msgCount.Load() == 3 {
-				cancel()
-			}
+	wf := zkafka.NewWorkFactory(client, func(s *zkafka.WorkFactorySettings) {
+		s.LifecycleHooks = zkafka.LifecycleHooks{
+			PostProcessing: func(ctx context.Context, meta zkafka.LifecyclePostProcessingMeta) error {
+				if msgCount.Load() == 3 {
+					cancel()
+				}
 
-			return nil
-		},
-	}))
+				return nil
+			},
+		}
+	})
 	w := wf.CreateWithFunc(ingressTopicReaderConfig, func(ctx context.Context, msg *zkafka.Message) error {
 		t.Log("Processing message from ingress topic")
 		msgCount.Add(1)
 		if msgCount.Load()%2 == 0 {
 			return errors.New("random error occurred")
 		}
-		_, err := processorWriter.WriteRaw(ctx, nil, msg.Value(), nil)
+		_, err := processorWriter.WriteRaw(ctx, nil, msg.Value, nil)
 
 		return err
 	})
@@ -1369,7 +1370,7 @@ func Test_MissingBootstrap_ShouldGiveClearError(t *testing.T) {
 	groupID := uuid.NewString()
 
 	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{}},
-		zkafka.LoggerOption(stdLogger{}),
+		zkafka.WithClientLogger(stdLogger{}),
 	)
 	defer func() { require.NoError(t, client.Close()) }()
 
@@ -1385,11 +1386,13 @@ func Test_MissingBootstrap_ShouldGiveClearError(t *testing.T) {
 	defer cancel()
 
 	wf := zkafka.NewWorkFactory(client, zkafka.WithLogger(stdLogger{}),
-		zkafka.WithWorkLifecycleHooks(zkafka.LifecycleHooks{
-			PostReadImmediate: func(ctx context.Context, meta zkafka.LifecyclePostReadImmediateMeta) {
-				cancel()
-			},
-		}),
+		func(s *zkafka.WorkFactorySettings) {
+			s.LifecycleHooks = zkafka.LifecycleHooks{
+				PostReadImmediate: func(ctx context.Context, meta zkafka.LifecyclePostReadImmediateMeta) {
+					cancel()
+				},
+			}
+		},
 	)
 	w := wf.CreateWithFunc(consumerTopicConfig, func(_ context.Context, msg *zkafka.Message) error {
 		return nil

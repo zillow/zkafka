@@ -8,7 +8,6 @@ import (
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/stretchr/testify/require"
-	"github.com/zillow/zfmt"
 )
 
 func Test_makeProducerMessageRaw(t *testing.T) {
@@ -105,7 +104,7 @@ func TestMessage_Headers(t *testing.T) {
 func TestMessage_Decode(t *testing.T) {
 	type fields struct {
 		value []byte
-		fmt   kFormatter
+		fmt   Marshaler
 	}
 	type args struct {
 		v any
@@ -134,7 +133,7 @@ func TestMessage_Decode(t *testing.T) {
 			name: "valid message, formatter, empty input => error",
 			fields: fields{
 				value: []byte("test"),
-				fmt:   zfmtShim{&zfmt.StringFormatter{}},
+				fmt:   FromFormatter(stringFormatter{}),
 			},
 			args:    args{},
 			wantErr: true,
@@ -143,7 +142,7 @@ func TestMessage_Decode(t *testing.T) {
 			name: "valid message, formatter, valid input => no error",
 			fields: fields{
 				value: []byte("test"),
-				fmt:   zfmtShim{&zfmt.StringFormatter{}},
+				fmt:   FromFormatter(stringFormatter{}),
 			},
 			args: args{
 				v: &bytes.Buffer{},
@@ -155,8 +154,8 @@ func TestMessage_Decode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			defer recoverThenFail(t)
 			m := Message{
-				value: tt.fields.value,
-				fmt:   tt.fields.fmt,
+				Value:     tt.fields.value,
+				Marshaler: tt.fields.fmt,
 			}
 			err := m.Decode(tt.args.v)
 			if tt.wantErr {
@@ -170,10 +169,10 @@ func TestMessage_Decode(t *testing.T) {
 
 func TestMessage_Done(t *testing.T) {
 	type fields struct {
-		Key     string
+		Key     *string
 		Headers map[string][]byte
 		value   []byte
-		fmt     zfmt.Formatter
+		fmt     Formatter
 		doneSig chan bool
 	}
 	tests := []struct {
@@ -192,22 +191,20 @@ func TestMessage_Done(t *testing.T) {
 			defer recoverThenFail(t)
 			isCalled := false
 			m := &Message{
-				Key:     tt.fields.Key,
-				Headers: tt.fields.Headers,
-				value:   tt.fields.value,
-				fmt:     zfmtShim{F: tt.fields.fmt},
-				doneFunc: func(ctx context.Context) {
+				Key:       tt.fields.Key,
+				Headers:   tt.fields.Headers,
+				Value:     tt.fields.value,
+				Marshaler: FromFormatter(tt.fields.fmt),
+				DoneFunc: func(ctx context.Context) {
 					isCalled = true
 				},
 			}
 			// call done multiple times and function should still return
 			var wg sync.WaitGroup
-			wg.Add(3)
 			for range 3 {
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					m.DoneWithContext(context.Background())
-				}()
+				})
 			}
 			wg.Wait()
 			require.True(t, isCalled, "doneFunc should have been called at least once")
@@ -317,24 +314,55 @@ func Test_addHeaders(t *testing.T) {
 	}
 }
 
-func TestMessage_Value(t *testing.T) {
-	defer recoverThenFail(t)
+func TestMessage_Decode_NilMarshalerDecodesJSON(t *testing.T) {
+	// arrange
+	m := &Message{Value: []byte(`{"name":"asif","age":30}`)}
 
-	valueStr := "here is some string"
-	m := Message{
-		value: []byte(valueStr),
-	}
-	got := m.Value()
-	require.NotSame(t, &m.value, &got, "should not return the same reference")
-	require.Equal(t, valueStr, string(got), "should return the same string representation")
+	// act
+	var got testJSONEvent
+	err := m.Decode(&got)
+
+	// assert
+	require.NoError(t, err)
+	require.Equal(t, testJSONEvent{Name: "asif", Age: 30}, got)
 }
 
-func TestMessage_Value_HandleNil(t *testing.T) {
-	defer recoverThenFail(t)
-
-	m := Message{
-		value: nil,
+func TestMessage_Decode_PassesTopicToMarshaler(t *testing.T) {
+	// arrange
+	var gotTopic string
+	m := &Message{
+		Topic:     "orders",
+		Value:     []byte("payload"),
+		Marshaler: topicRecorder{topic: &gotTopic},
 	}
-	got := m.Value()
-	require.Nil(t, got, "should have returned nil since underlying data is nil")
+
+	// act
+	err := m.Decode(new(string))
+
+	// assert
+	require.NoError(t, err)
+	require.Equal(t, "orders", gotTopic)
+}
+
+func TestMessage_Done_NilDoneFuncAndNilMessageAreNoOps(t *testing.T) {
+	// arrange
+	var nilMessage *Message
+	noDoneFunc := &Message{}
+
+	// act and assert
+	require.NotPanics(t, func() {
+		nilMessage.Done()
+		nilMessage.DoneWithContext(context.Background())
+		noDoneFunc.Done()
+	})
+}
+
+// topicRecorder is a Marshaler that records the topic of the last Unmarshal request.
+type topicRecorder struct{ topic *string }
+
+func (topicRecorder) Marshal(MarshalRequest) ([]byte, error) { return nil, nil }
+
+func (r topicRecorder) Unmarshal(req UnmarshalRequest) error {
+	*r.topic = req.Topic
+	return nil
 }

@@ -11,8 +11,7 @@ import (
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"github.com/zillow/zfmt"
-	"github.com/zillow/zkafka/v2"
+	"github.com/zillow/zkafka/v3"
 )
 
 // Exercises the circuit breaker lifecycle hooks against an in-process Kafka
@@ -42,7 +41,7 @@ func Test_MockCluster_CircuitBreakerLifecycleHooksInvoked(t *testing.T) {
 	l := stdLogger{}
 	client := zkafka.NewClient(
 		zkafka.Config{BootstrapServers: []string{bootstrap}},
-		zkafka.LoggerOption(l),
+		zkafka.WithClientLogger(l),
 	)
 	t.Cleanup(func() { _ = client.Close() })
 
@@ -51,7 +50,7 @@ func Test_MockCluster_CircuitBreakerLifecycleHooksInvoked(t *testing.T) {
 	writer, err := client.Writer(t.Context(), zkafka.ProducerTopicConfig{
 		ClientID:  clientID + "-writer",
 		Topic:     topic,
-		Formatter: zfmt.JSONFmt,
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 	require.NoError(t, err)
 	for i := range 20 {
@@ -80,14 +79,16 @@ func Test_MockCluster_CircuitBreakerLifecycleHooksInvoked(t *testing.T) {
 			ClientID:  clientID + "-reader",
 			Topic:     topic,
 			GroupID:   groupID,
-			Formatter: zfmt.JSONFmt,
+			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 			AdditionalProps: map[string]any{
 				"auto.offset.reset": "earliest",
 			},
 		},
 		processor,
-		zkafka.CircuitBreakAfter(2),
-		zkafka.CircuitBreakFor(500*time.Millisecond),
+		func(s *zkafka.WorkSettings) {
+			s.CircuitBreakAfter = 2
+			s.CircuitBreakFor = 500 * time.Millisecond
+		},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{
 			CircuitBreakerStateChanged: func(ctx context.Context, meta zkafka.LifecycleCircuitBreakerStateChanged) {
 				switch meta.To {

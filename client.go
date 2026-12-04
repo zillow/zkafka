@@ -4,10 +4,9 @@ package zkafka
 
 import (
 	"context"
-	"fmt"
 	"sync"
 
-	"github.com/zillow/zfmt"
+	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -22,7 +21,9 @@ type ClientProvider interface {
 // static type checking for the convenient Writer interface
 var _ ClientProvider = (*Client)(nil)
 
-const instrumentationName = "github.com/zillow/zkafka/v2"
+// instrumentationName is the OTel instrumentation scope of zkafka's spans. It follows the module path, so it changed
+// from github.com/zillow/zkafka/v2 in v3.
+const instrumentationName = "github.com/zillow/zkafka/v3"
 
 // Client helps instantiate usable readers and writers
 type Client struct {
@@ -36,27 +37,55 @@ type Client struct {
 	tp          trace.TracerProvider
 	p           propagation.TextMapPropagator
 
-	srf *schemaRegistryFactory
-
 	producerProvider confluentProducerProvider
 	consumerProvider confluentConsumerProvider
 }
 
 // NewClient instantiates a kafka client to get readers and writers
 func NewClient(conf Config, opts ...Option) *Client {
-	srf := newSchemaRegistryFactory()
-	c := &Client{
-		conf:    conf,
-		readers: make(map[string]*KReader),
-		writers: make(map[string]*KWriter),
-		logger:  NoopLogger{},
-
-		producerProvider: defaultConfluentProducerProvider{}.NewProducer,
-		consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
-		srf:              srf,
+	s := ClientSettings{
+		Logger: NoopLogger{},
 	}
 	for _, opt := range opts {
-		opt(c)
+		if opt != nil {
+			opt(&s)
+		}
+	}
+	if s.Logger == nil {
+		s.Logger = NoopLogger{}
+	}
+
+	c := &Client{
+		conf:             conf,
+		readers:          make(map[string]*KReader),
+		writers:          make(map[string]*KWriter),
+		logger:           s.Logger,
+		lifecycle:        s.LifecycleHooks,
+		groupPrefix:      s.KafkaGroupPrefix,
+		tp:               s.TracerProvider,
+		p:                s.TextMapPropagator,
+		producerProvider: defaultConfluentProducerProvider{}.NewProducer,
+		consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+	}
+	if s.ConsumerProvider != nil {
+		provider := s.ConsumerProvider
+		c.consumerProvider = func(kConfigMap kafka.ConfigMap) (KafkaConsumer, error) {
+			configMap := map[string]any{}
+			for k, v := range kConfigMap {
+				configMap[k] = v
+			}
+			return provider(configMap)
+		}
+	}
+	if s.ProducerProvider != nil {
+		provider := s.ProducerProvider
+		c.producerProvider = func(kConfigMap kafka.ConfigMap) (KafkaProducer, error) {
+			configMap := map[string]any{}
+			for k, v := range kConfigMap {
+				configMap[k] = v
+			}
+			return provider(configMap)
+		}
 	}
 	return c
 }
@@ -81,20 +110,11 @@ func (c *Client) Reader(_ context.Context, topicConfig ConsumerTopicConfig, opts
 	if exist && !r.isClosed {
 		return r, nil
 	}
-
-	formatter, err := c.getFormatter(formatterArgs{
-		formatter: topicConfig.Formatter,
-		schemaID:  topicConfig.SchemaID,
-		srCfg:     topicConfig.SchemaRegistry,
-	})
-	if err != nil {
-		return nil, err
-	}
 	reader, err := newReader(readerArgs{
 		cfg:              c.conf,
 		cCfg:             topicConfig,
 		consumerProvider: c.consumerProvider,
-		f:                formatter,
+		marshaler:        topicConfig.Marshaler,
 		l:                c.logger,
 		prefix:           c.groupPrefix,
 		hooks:            c.lifecycle,
@@ -128,20 +148,11 @@ func (c *Client) Writer(_ context.Context, topicConfig ProducerTopicConfig, opts
 	if exist && !w.isClosed {
 		return w, nil
 	}
-	formatter, err := c.getFormatter(formatterArgs{
-		formatter: topicConfig.Formatter,
-		schemaID:  topicConfig.SchemaID,
-		srCfg:     topicConfig.SchemaRegistry,
-	})
-
-	if err != nil {
-		return nil, err
-	}
 	writer, err := newWriter(writerArgs{
 		cfg:              c.conf,
 		pCfg:             topicConfig,
 		producerProvider: c.producerProvider,
-		f:                formatter,
+		marshaler:        topicConfig.Marshaler,
 		l:                c.logger,
 		t:                getTracer(c.tp),
 		p:                c.p,
@@ -176,55 +187,35 @@ func (c *Client) Close() error {
 	return err
 }
 
-func (c *Client) getFormatter(args formatterArgs) (kFormatter, error) {
-	formatter := args.formatter
-	schemaID := args.schemaID
-
-	switch formatter {
-	case AvroSchemaRegistry:
-		scl, err := c.srf.createAvro(args.srCfg)
-		if err != nil {
-			return nil, err
-		}
-		return newAvroSchemaRegistryFormatter(scl), nil
-	case ProtoSchemaRegistry:
-		scl, err := c.srf.createProto(args.srCfg)
-		if err != nil {
-			return nil, err
-		}
-		cf := newProtoSchemaRegistryFormatter(scl)
-		return cf, nil
-	case JSONSchemaRegistry:
-		scl, err := c.srf.createJson(args.srCfg)
-		if err != nil {
-			return nil, err
-		}
-		cf := newJsonSchemaRegistryFormatter(scl)
-		return cf, nil
-	case CustomFmt:
-		return &errFormatter{}, nil
-	default:
-		f, err := zfmt.GetFormatter(formatter, schemaID)
-		if err != nil {
-			return nil, fmt.Errorf("unsupported formatter %s", formatter)
-		}
-		return zfmtShim{F: f}, nil
-	}
-}
-
 func getTracer(tp trace.TracerProvider) trace.Tracer {
 	if tp == nil {
 		return nil
 	}
-	return tp.Tracer(instrumentationName, trace.WithInstrumentationVersion("v1.0.0"))
+	return tp.Tracer(instrumentationName)
 }
 
 func getWriterKey(cfg ProducerTopicConfig) string {
 	return cfg.ClientID + "-" + cfg.Topic
 }
 
-type formatterArgs struct {
-	formatter zfmt.FormatterType
-	schemaID  int
-	srCfg     SchemaRegistryConfig
+var _ ClientProvider = (*FakeClient)(nil)
+
+// FakeClient is a convenience ClientProvider for testing.
+// It allows the specification of your own Reader/Writer while implementing the `ClientProvider` interface,
+// which makes it compatible with a work factory.
+type FakeClient struct {
+	R Reader
+	W Writer
+}
+
+func (f FakeClient) Reader(_ context.Context, _ ConsumerTopicConfig, _ ...ReaderOption) (Reader, error) {
+	return f.R, nil
+}
+
+func (f FakeClient) Writer(_ context.Context, _ ProducerTopicConfig, _ ...WriterOption) (Writer, error) {
+	return f.W, nil
+}
+
+func (f FakeClient) Close() error {
+	return nil
 }

@@ -17,7 +17,7 @@ func main() {
 	}).Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  "example",
 		Topic:     "zkafka-example-topic",
-		Marshaler: zkafka.FromCodec(zfmtjson.Formatter{}),
+		Marshaler: zkafka.FromFormatter(zfmtjson.Formatter{}),
 	})
 	randomNames := []string{"stewy", "lydia", "asif", "mike", "justin"}
 	if err != nil {

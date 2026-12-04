@@ -25,7 +25,7 @@ func TestReader_Read_NilReturn(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
 		ReadTimeoutMillis:    new(1000),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -60,7 +60,7 @@ func TestReader_Read(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
 		ReadTimeoutMillis:    new(1000),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -103,7 +103,7 @@ func TestReader_Read_Error(t *testing.T) {
 				Topic:                "topic",
 				AutoCommitIntervalMs: new(10),
 				ReadTimeoutMillis:    new(10),
-				Marshaler:            FromCodec(stringFormatter{}),
+				Marshaler:            FromFormatter(stringFormatter{}),
 			}
 			m := mockConfluentConsumerProvider{
 				c: mockConsumer,
@@ -141,7 +141,7 @@ func TestReader_Read_TimeoutError(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		Topic:                "topic",
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 		ReadTimeoutMillis:    new(1000),
 	}
 	m := mockConfluentConsumerProvider{
@@ -169,7 +169,7 @@ func TestReader_Read_SubscriberError(t *testing.T) {
 	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Return(errors.New("subscriber error")).Times(1)
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -196,7 +196,7 @@ func TestReader_Read_CloseError(t *testing.T) {
 	l := mockLogger{}
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -223,7 +223,7 @@ func TestReader_ReadWhenConnectionIsClosed(t *testing.T) {
 
 	topicConfig := ConsumerTopicConfig{
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mockConsumer,
@@ -276,7 +276,7 @@ func Test_newReader(t *testing.T) {
 				conf:            Config{BootstrapServers: []string{"localhost:9092"}},
 				consumeProvider: defaultConfluentConsumerProvider{}.NewConsumer,
 				topicConfig: ConsumerTopicConfig{
-					Marshaler: FromCodec(stringFormatter{}),
+					Marshaler: FromFormatter(stringFormatter{}),
 				},
 			},
 			wantErr: false,
@@ -320,7 +320,7 @@ func Test_ProcessMessage(t *testing.T) {
 	topicConfig := ConsumerTopicConfig{
 		GroupID:              "test-group",
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mock_confluent.NewMockKafkaConsumer(ctrl),
@@ -360,7 +360,7 @@ func Test_ProcessMultipleMessagesFromDifferentTopics_UpdatesInternalStateProperl
 	topicConfig := ConsumerTopicConfig{
 		GroupID:              "test-group",
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 	m := mockConfluentConsumerProvider{
 		c: mock_confluent.NewMockKafkaConsumer(ctrl),
@@ -395,7 +395,7 @@ func Test_ProcessMessage_StoreOffsetError(t *testing.T) {
 		GroupID:              "test-group",
 		Topic:                "test-topic",
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 
 	dupMessage := kafka.Message{
@@ -445,7 +445,7 @@ func Test_ProcessMessage_SetError(t *testing.T) {
 		GroupID:              "test-group",
 		Topic:                "topic",
 		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromCodec(stringFormatter{}),
+		Marshaler:            FromFormatter(stringFormatter{}),
 	}
 
 	dupMessage := kafka.Message{

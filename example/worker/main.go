@@ -38,7 +38,7 @@ func main() {
 		// The marshaler is registered internally to the `zkafka.Message` and used when calling `msg.Decode()`
 		// string marshaler can be used for both binary and pure strings encoded in the value field of the kafka message. Other options include
 		// json, proto, avro, etc.
-		Marshaler: zkafka.FromCodec(zfmtjson.Formatter{}),
+		Marshaler: zkafka.FromFormatter(zfmtjson.Formatter{}),
 		AdditionalProps: map[string]any{
 			// only important the first time a consumer group connects. Subsequent connections will start
 			// consuming messages

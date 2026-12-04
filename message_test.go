@@ -133,7 +133,7 @@ func TestMessage_Decode(t *testing.T) {
 			name: "valid message, formatter, empty input => error",
 			fields: fields{
 				value: []byte("test"),
-				fmt:   FromCodec(stringFormatter{}),
+				fmt:   FromFormatter(stringFormatter{}),
 			},
 			args:    args{},
 			wantErr: true,
@@ -142,7 +142,7 @@ func TestMessage_Decode(t *testing.T) {
 			name: "valid message, formatter, valid input => no error",
 			fields: fields{
 				value: []byte("test"),
-				fmt:   FromCodec(stringFormatter{}),
+				fmt:   FromFormatter(stringFormatter{}),
 			},
 			args: args{
 				v: &bytes.Buffer{},
@@ -172,7 +172,7 @@ func TestMessage_Done(t *testing.T) {
 		Key     *string
 		Headers map[string][]byte
 		value   []byte
-		fmt     Codec
+		fmt     Formatter
 		doneSig chan bool
 	}
 	tests := []struct {
@@ -194,7 +194,7 @@ func TestMessage_Done(t *testing.T) {
 				Key:       tt.fields.Key,
 				Headers:   tt.fields.Headers,
 				Value:     tt.fields.value,
-				Marshaler: FromCodec(tt.fields.fmt),
+				Marshaler: FromFormatter(tt.fields.fmt),
 				DoneFunc: func(ctx context.Context) {
 					isCalled = true
 				},

@@ -24,63 +24,63 @@ type UnmarshalRequest struct {
 // for Write and to decode them for Message.Decode. The requests carry the topic, which schema registry
 // marshalers (see module github.com/zillow/zkafka/zkafkasr) need to find the subject.
 //
-// Most formatters don't need the topic and implement Codec instead; adapt one with FromCodec, or set the
+// Most formatters don't need the topic and implement Formatter instead; adapt one with FromFormatter, or set the
 // per-direction Marshal / Unmarshal callbacks on ProducerTopicConfig / ConsumerTopicConfig directly.
 type Marshaler interface {
 	Marshal(req MarshalRequest) ([]byte, error)
 	Unmarshal(req UnmarshalRequest) error
 }
 
-// Codec is a topic-agnostic encoder. Every zfmt formatter (github.com/zillow/zfmt/zfmtjson, zfmtproto,
+// Formatter is a topic-agnostic encoder. Every zfmt formatter (github.com/zillow/zfmt/zfmtjson, zfmtproto,
 // zfmtavro, zfmtbytes) satisfies it, as does any type with these two methods.
-type Codec interface {
+type Formatter interface {
 	Marshal(v any) ([]byte, error)
 	Unmarshal(b []byte, v any) error
 }
 
-// FromCodec adapts c to a Marshaler that ignores the topic. It returns nil when c is nil.
-func FromCodec(c Codec) Marshaler {
-	if c == nil {
+// FromFormatter adapts f to a Marshaler that ignores the topic. It returns nil when f is nil.
+func FromFormatter(f Formatter) Marshaler {
+	if f == nil {
 		return nil
 	}
-	return codecMarshaler{codec: c}
+	return formatterMarshaler{formatter: f}
 }
 
-type codecMarshaler struct {
-	codec Codec
+type formatterMarshaler struct {
+	formatter Formatter
 }
 
-func (m codecMarshaler) Marshal(req MarshalRequest) ([]byte, error) {
-	return m.codec.Marshal(req.Value)
+func (m formatterMarshaler) Marshal(req MarshalRequest) ([]byte, error) {
+	return m.formatter.Marshal(req.Value)
 }
 
-func (m codecMarshaler) Unmarshal(req UnmarshalRequest) error {
-	return m.codec.Unmarshal(req.Data, req.Target)
+func (m formatterMarshaler) Unmarshal(req UnmarshalRequest) error {
+	return m.formatter.Unmarshal(req.Data, req.Target)
 }
 
-// JSONCodec is a Codec backed by encoding/json. FromCodec(JSONCodec{}) is the marshaler readers and writers
-// use when their topic config doesn't set one.
-type JSONCodec struct{}
+// JSONFormatter is a Formatter backed by encoding/json. FromFormatter(JSONFormatter{}) is the marshaler readers
+// and writers use when their topic config doesn't set one.
+type JSONFormatter struct{}
 
 // Marshal encodes v as JSON.
-func (JSONCodec) Marshal(v any) ([]byte, error) {
+func (JSONFormatter) Marshal(v any) ([]byte, error) {
 	return json.Marshal(v)
 }
 
 // Unmarshal decodes JSON b into v.
-func (JSONCodec) Unmarshal(b []byte, v any) error {
+func (JSONFormatter) Unmarshal(b []byte, v any) error {
 	return json.Unmarshal(b, v)
 }
 
 var (
-	_ Marshaler = codecMarshaler{}
+	_ Marshaler = formatterMarshaler{}
 	_ Marshaler = callbackMarshaler{}
-	_ Codec     = JSONCodec{}
+	_ Formatter = JSONFormatter{}
 )
 
 // defaultMarshaler is the marshaler used when a topic config or message has none.
 func defaultMarshaler() Marshaler {
-	return FromCodec(JSONCodec{})
+	return FromFormatter(JSONFormatter{})
 }
 
 // resolveMarshaler returns the effective Marshaler for a reader or writer.

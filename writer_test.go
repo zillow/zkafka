@@ -60,7 +60,7 @@ func TestWriter_Write(t *testing.T) {
 		{
 			name: "has formatter and producer",
 			fields: fields{
-				marshaler: FromCodec(stringFormatter{}),
+				marshaler: FromFormatter(stringFormatter{}),
 				Producer:  p,
 			},
 			args: args{ctx: context.TODO(), value: "1"},
@@ -69,7 +69,7 @@ func TestWriter_Write(t *testing.T) {
 		{
 			name: "has formatter, producer, incompatible message type",
 			fields: fields{
-				marshaler: FromCodec(stringFormatter{}),
+				marshaler: FromFormatter(stringFormatter{}),
 				Producer:  p,
 			},
 			args:    args{ctx: context.TODO(), value: 5},
@@ -121,7 +121,7 @@ func TestWriter_WriteKey(t *testing.T) {
 		Mutex    *sync.Mutex
 		Producer KafkaProducer
 		conf     ProducerTopicConfig
-		fmt      Codec
+		fmt      Formatter
 		isClosed bool
 	}
 	type args struct {
@@ -163,7 +163,7 @@ func TestWriter_WriteKey(t *testing.T) {
 			w := &KWriter{
 				producer:    tt.fields.Producer,
 				topicConfig: tt.fields.conf,
-				marshaler:   FromCodec(tt.fields.fmt),
+				marshaler:   FromFormatter(tt.fields.fmt),
 				isClosed:    tt.fields.isClosed,
 				logger:      NoopLogger{},
 				tracer:      noop.TracerProvider{}.Tracer(""),
@@ -200,7 +200,7 @@ func TestWriter_WriteKeyReturnsImmediateError(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{},
 		isClosed:    false,
-		marshaler:   FromCodec(JSONCodec{}),
+		marshaler:   FromFormatter(JSONFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -240,7 +240,7 @@ func TestWriter_WritesMetrics(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
 		lifecycle:   hooks,
-		marshaler:   FromCodec(stringFormatter{}),
+		marshaler:   FromFormatter(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -276,7 +276,7 @@ func TestWriter_WriteSpecialCase(t *testing.T) {
 	type fields struct {
 		Mutex    *sync.Mutex
 		Producer KafkaProducer
-		fmt      Codec
+		fmt      Formatter
 	}
 	type args struct {
 		ctx   context.Context
@@ -304,7 +304,7 @@ func TestWriter_WriteSpecialCase(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := &KWriter{
 				producer:  tt.fields.Producer,
-				marshaler: FromCodec(tt.fields.fmt),
+				marshaler: FromFormatter(tt.fields.fmt),
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
@@ -349,7 +349,7 @@ func TestWriter_PreWriteLifecycleHookCanAugmentHeaders(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
 		lifecycle:   hooks,
-		marshaler:   FromCodec(stringFormatter{}),
+		marshaler:   FromFormatter(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -379,7 +379,7 @@ func TestWriter_WithHeadersWriteOptionCanAugmentHeaders(t *testing.T) {
 	wr := &KWriter{
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
-		marshaler:   FromCodec(stringFormatter{}),
+		marshaler:   FromFormatter(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -440,7 +440,7 @@ func TestWriter_PreWriteLifecycleHookErrorDoesntHaltProcessing(t *testing.T) {
 		producer:    p,
 		topicConfig: ProducerTopicConfig{Topic: "orange"},
 		lifecycle:   hooks,
-		marshaler:   FromCodec(stringFormatter{}),
+		marshaler:   FromFormatter(stringFormatter{}),
 		logger:      NoopLogger{},
 		tracer:      noop.TracerProvider{}.Tracer(""),
 		p:           propagation.TraceContext{},
@@ -532,7 +532,7 @@ func Test_newWriter(t *testing.T) {
 				conf:      Config{BootstrapServers: []string{"localhost:9092"}},
 				producerP: defaultConfluentProducerProvider{}.NewProducer,
 				topicConfig: ProducerTopicConfig{
-					Marshaler: FromCodec(stringFormatter{}),
+					Marshaler: FromFormatter(stringFormatter{}),
 				},
 			},
 			wantErr: false,
@@ -565,7 +565,7 @@ func TestWriter_WithOptions(t *testing.T) {
 	require.Nil(t, w.marshaler, "expected nil marshaler")
 
 	settings := WriterSettings{}
-	opt := WriterOption(func(s *WriterSettings) { s.Marshaler = FromCodec(stringFormatter{}) })
+	opt := WriterOption(func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) })
 	opt(&settings)
 	require.NotNil(t, settings.Marshaler, "expected non-nil marshaler")
 }

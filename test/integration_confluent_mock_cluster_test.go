@@ -50,7 +50,7 @@ func Test_MockCluster_CircuitBreakerLifecycleHooksInvoked(t *testing.T) {
 	writer, err := client.Writer(t.Context(), zkafka.ProducerTopicConfig{
 		ClientID:  clientID + "-writer",
 		Topic:     topic,
-		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 	})
 	require.NoError(t, err)
 	for i := range 20 {
@@ -79,7 +79,7 @@ func Test_MockCluster_CircuitBreakerLifecycleHooksInvoked(t *testing.T) {
 			ClientID:  clientID + "-reader",
 			Topic:     topic,
 			GroupID:   groupID,
-			Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 			AdditionalProps: map[string]any{
 				"auto.offset.reset": "earliest",
 			},

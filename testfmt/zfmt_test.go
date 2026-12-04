@@ -19,15 +19,15 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-// Compile-time assertions that every zfmt formatter satisfies zkafka.Codec.
+// Compile-time assertions that every zfmt formatter satisfies zkafka.Formatter.
 var (
-	_ zkafka.Codec = zfmtjson.Formatter{}
-	_ zkafka.Codec = zfmtproto.RawFormatter{}
-	_ zkafka.Codec = zfmtproto.Base64Formatter{}
-	_ zkafka.Codec = zfmtproto.JSONFormatter{}
-	_ zkafka.Codec = zfmtbytes.Formatter{}
-	_ zkafka.Codec = zfmtavro.Formatter{}
-	_ zkafka.Codec = zfmtavro.SchematizedFormatter{}
+	_ zkafka.Formatter = zfmtjson.Formatter{}
+	_ zkafka.Formatter = zfmtproto.RawFormatter{}
+	_ zkafka.Formatter = zfmtproto.Base64Formatter{}
+	_ zkafka.Formatter = zfmtproto.JSONFormatter{}
+	_ zkafka.Formatter = zfmtbytes.Formatter{}
+	_ zkafka.Formatter = zfmtavro.Formatter{}
+	_ zkafka.Formatter = zfmtavro.SchematizedFormatter{}
 )
 
 type sampleJSON struct {
@@ -108,7 +108,7 @@ func newTestClient(broker *inMemoryBroker) *zkafka.Client {
 	)
 }
 
-func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
+func TestZfmt_FromFormatter_RoundTripThroughClient(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("zfmtjson", func(t *testing.T) {
@@ -116,11 +116,11 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 		client := newTestClient(broker)
 		defer func() { require.NoError(t, client.Close()) }()
 
-		codec := zfmtjson.Formatter{}
+		fmtr := zfmtjson.Formatter{}
 		w, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 			ClientID:  "w-json",
 			Topic:     "json-topic",
-			Marshaler: zkafka.FromCodec(codec),
+			Marshaler: zkafka.FromFormatter(fmtr),
 		})
 		require.NoError(t, err)
 
@@ -132,7 +132,7 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 			ClientID:  "r-json",
 			GroupID:   "g-json",
 			Topic:     "json-topic",
-			Marshaler: zkafka.FromCodec(codec),
+			Marshaler: zkafka.FromFormatter(fmtr),
 		})
 		require.NoError(t, err)
 
@@ -147,15 +147,15 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 	})
 
 	t.Run("zfmtproto_raw_base64_and_json", func(t *testing.T) {
-		codecs := []struct {
-			name  string
-			codec zkafka.Codec
+		formatters := []struct {
+			name string
+			fmtr zkafka.Formatter
 		}{
-			{name: "raw", codec: zfmtproto.RawFormatter{}},
-			{name: "base64", codec: zfmtproto.Base64Formatter{}},
-			{name: "json", codec: zfmtproto.JSONFormatter{}},
+			{name: "raw", fmtr: zfmtproto.RawFormatter{}},
+			{name: "base64", fmtr: zfmtproto.Base64Formatter{}},
+			{name: "json", fmtr: zfmtproto.JSONFormatter{}},
 		}
-		for _, tc := range codecs {
+		for _, tc := range formatters {
 			t.Run(tc.name, func(t *testing.T) {
 				broker := &inMemoryBroker{}
 				client := newTestClient(broker)
@@ -164,7 +164,7 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 				w, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 					ClientID:  "w-proto-" + tc.name,
 					Topic:     "proto-topic",
-					Marshaler: zkafka.FromCodec(tc.codec),
+					Marshaler: zkafka.FromFormatter(tc.fmtr),
 				})
 				require.NoError(t, err)
 
@@ -176,7 +176,7 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 					ClientID:  "r-proto-" + tc.name,
 					GroupID:   "g-proto",
 					Topic:     "proto-topic",
-					Marshaler: zkafka.FromCodec(tc.codec),
+					Marshaler: zkafka.FromFormatter(tc.fmtr),
 				})
 				require.NoError(t, err)
 
@@ -196,11 +196,11 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 		client := newTestClient(broker)
 		defer func() { require.NoError(t, client.Close()) }()
 
-		codec := zfmtbytes.Formatter{}
+		fmtr := zfmtbytes.Formatter{}
 		w, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 			ClientID:  "w-bytes",
 			Topic:     "bytes-topic",
-			Marshaler: zkafka.FromCodec(codec),
+			Marshaler: zkafka.FromFormatter(fmtr),
 		})
 		require.NoError(t, err)
 
@@ -211,7 +211,7 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 			ClientID:  "r-bytes",
 			GroupID:   "g-bytes",
 			Topic:     "bytes-topic",
-			Marshaler: zkafka.FromCodec(codec),
+			Marshaler: zkafka.FromFormatter(fmtr),
 		})
 		require.NoError(t, err)
 
@@ -225,14 +225,14 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 	})
 
 	t.Run("zfmtavro_plain_and_schematized", func(t *testing.T) {
-		codecs := []struct {
-			name  string
-			codec zkafka.Codec
+		formatters := []struct {
+			name string
+			fmtr zkafka.Formatter
 		}{
-			{name: "plain", codec: zfmtavro.NewFormatter()},
-			{name: "schematized", codec: zfmtavro.NewSchematizedFormatter(42)},
+			{name: "plain", fmtr: zfmtavro.NewFormatter()},
+			{name: "schematized", fmtr: zfmtavro.NewSchematizedFormatter(42)},
 		}
-		for _, tc := range codecs {
+		for _, tc := range formatters {
 			t.Run(tc.name, func(t *testing.T) {
 				broker := &inMemoryBroker{}
 				client := newTestClient(broker)
@@ -241,7 +241,7 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 				w, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 					ClientID:  "w-avro-" + tc.name,
 					Topic:     "avro-topic",
-					Marshaler: zkafka.FromCodec(tc.codec),
+					Marshaler: zkafka.FromFormatter(tc.fmtr),
 				})
 				require.NoError(t, err)
 
@@ -253,7 +253,7 @@ func TestZfmt_FromCodec_RoundTripThroughClient(t *testing.T) {
 					ClientID:  "r-avro-" + tc.name,
 					GroupID:   "g-avro",
 					Topic:     "avro-topic",
-					Marshaler: zkafka.FromCodec(tc.codec),
+					Marshaler: zkafka.FromFormatter(tc.fmtr),
 				})
 				require.NoError(t, err)
 
@@ -282,7 +282,7 @@ func TestZfmt_MethodValueCallbacks_OverrideMarshalerAndWorkEndToEnd(t *testing.T
 	w, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  "w-cb",
 		Topic:     "cb-topic",
-		Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 		Marshal:   protoFmt.Marshal,
 	})
 	require.NoError(t, err)
@@ -302,7 +302,7 @@ func TestZfmt_MethodValueCallbacks_OverrideMarshalerAndWorkEndToEnd(t *testing.T
 			ClientID:  "r-cb",
 			GroupID:   "g-cb",
 			Topic:     "cb-topic",
-			Marshaler: zkafka.FromCodec(zkafka.JSONCodec{}),
+			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
 			Unmarshal: protoFmt.Unmarshal,
 		},
 		func(_ context.Context, msg *zkafka.Message) error {

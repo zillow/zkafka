@@ -11,32 +11,32 @@ type testJSONEvent struct {
 	Age  int    `json:"age"`
 }
 
-// recordingCodec records the values it was asked to encode and decode.
-type recordingCodec struct {
+// recordingFormatter records the values it was asked to encode and decode.
+type recordingFormatter struct {
 	marshaled   []any
 	unmarshaled [][]byte
 }
 
-func (c *recordingCodec) Marshal(v any) ([]byte, error) {
+func (c *recordingFormatter) Marshal(v any) ([]byte, error) {
 	c.marshaled = append(c.marshaled, v)
 	return []byte("encoded"), nil
 }
 
-func (c *recordingCodec) Unmarshal(b []byte, _ any) error {
+func (c *recordingFormatter) Unmarshal(b []byte, _ any) error {
 	c.unmarshaled = append(c.unmarshaled, b)
 	return nil
 }
 
-func TestJSONCodec_RoundTrip(t *testing.T) {
+func TestJSONFormatter_RoundTrip(t *testing.T) {
 	// arrange
-	codec := JSONCodec{}
+	formatter := JSONFormatter{}
 	in := testJSONEvent{Name: "stewy", Age: 7}
 
 	// act
-	b, err := codec.Marshal(in)
+	b, err := formatter.Marshal(in)
 	require.NoError(t, err)
 	var out testJSONEvent
-	err = codec.Unmarshal(b, &out)
+	err = formatter.Unmarshal(b, &out)
 
 	// assert
 	require.NoError(t, err)
@@ -44,10 +44,10 @@ func TestJSONCodec_RoundTrip(t *testing.T) {
 	require.Equal(t, in, out)
 }
 
-func TestFromCodec_PassesValueAndDataThrough(t *testing.T) {
+func TestFromFormatter_PassesValueAndDataThrough(t *testing.T) {
 	// arrange
-	codec := &recordingCodec{}
-	m := FromCodec(codec)
+	formatter := &recordingFormatter{}
+	m := FromFormatter(formatter)
 
 	// act
 	b, err := m.Marshal(MarshalRequest{Topic: "topic", Value: "value"})
@@ -57,24 +57,24 @@ func TestFromCodec_PassesValueAndDataThrough(t *testing.T) {
 	// assert
 	require.NoError(t, err)
 	require.Equal(t, []byte("encoded"), b)
-	require.Equal(t, []any{"value"}, codec.marshaled)
-	require.Equal(t, [][]byte{[]byte("data")}, codec.unmarshaled)
+	require.Equal(t, []any{"value"}, formatter.marshaled)
+	require.Equal(t, [][]byte{[]byte("data")}, formatter.unmarshaled)
 }
 
-func TestFromCodec_NilCodecReturnsNil(t *testing.T) {
+func TestFromFormatter_NilFormatterReturnsNil(t *testing.T) {
 	// arrange
-	var codec Codec
+	var formatter Formatter
 
 	// act
-	m := FromCodec(codec)
+	m := FromFormatter(formatter)
 
 	// assert
 	require.Nil(t, m)
 }
 
-func TestFromCodec_PropagatesCodecErrors(t *testing.T) {
+func TestFromFormatter_PropagatesFormatterErrors(t *testing.T) {
 	// arrange
-	m := FromCodec(JSONCodec{})
+	m := FromFormatter(JSONFormatter{})
 
 	// act
 	_, marshalErr := m.Marshal(MarshalRequest{Topic: "topic", Value: make(chan int)})
@@ -110,9 +110,9 @@ func Test_resolveMarshaler_Precedence(t *testing.T) {
 	})
 
 	t.Run("marshal callback overrides Marshaler.Marshal while Unmarshal delegates to Marshaler", func(t *testing.T) {
-		rec := &recordingCodec{}
+		rec := &recordingFormatter{}
 		m := resolveMarshaler(
-			FromCodec(rec),
+			FromFormatter(rec),
 			func(v any) ([]byte, error) { return []byte("from-callback"), nil },
 			nil,
 		)
@@ -127,10 +127,10 @@ func Test_resolveMarshaler_Precedence(t *testing.T) {
 	})
 
 	t.Run("unmarshal callback overrides Marshaler.Unmarshal while Marshal delegates to Marshaler", func(t *testing.T) {
-		rec := &recordingCodec{}
+		rec := &recordingFormatter{}
 		var gotData []byte
 		m := resolveMarshaler(
-			FromCodec(rec),
+			FromFormatter(rec),
 			nil,
 			func(data []byte, v any) error {
 				gotData = append([]byte(nil), data...)

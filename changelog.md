@@ -19,18 +19,18 @@ options become settings structs with unused helpers removed, and the root module
 2. New `Marshaler` interface: `Marshal(MarshalRequest) ([]byte, error)` and `Unmarshal(UnmarshalRequest) error`. The
    request structs carry the topic and have exported fields (`Topic`, `Value`, `Data`, `Target`), so marshalers can be
    implemented, called and mocked outside zkafka.
-3. New `Codec` interface for topic-agnostic formatters (`Marshal(v any) ([]byte, error)`,
-   `Unmarshal(b []byte, v any) error`) and `FromCodec(c)` to adapt one to a `Marshaler`. Every zfmt formatter module
-   (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`, `v1.0.0-alpha.1` and later) is a `Codec`. The method is spelled
-   `Marshal`: v2's `zfmt.Formatter` used `Marshall`, so custom formatters must rename it, and zfmt 1.x formatters do
-   not satisfy `Codec`.
+3. New `Formatter` interface for topic-agnostic formatters (`Marshal(v any) ([]byte, error)`,
+   `Unmarshal(b []byte, v any) error`) and `FromFormatter(f)` to adapt one to a `Marshaler`, matching `zsqs`. Every
+   zfmt formatter module (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`, `v1.0.0-alpha.1` and later) satisfies
+   `Formatter`. The method is spelled `Marshal`: v2's `zfmt.Formatter` used `Marshall`, so custom formatters must
+   rename it, and zfmt 1.x formatters do not satisfy `Formatter`.
 4. Per-direction callbacks override `Marshaler` when set:
    - `ConsumerTopicConfig.Unmarshal func(data []byte, v any) error` (and `ReaderSettings.Unmarshal`)
    - `ProducerTopicConfig.Marshal func(v any) ([]byte, error)` (and `WriterSettings.Marshal`)
    Precedence is `callback > Marshaler > JSON`. Method values from zfmt formatters (e.g. `Unmarshal: f.Unmarshal`)
    satisfy the callbacks directly.
-5. `JSONCodec` (`encoding/json`) replaces the v2 `JSONFormatter` default. A nil marshaler (and nil callback) means
-   `FromCodec(JSONCodec{})`, the same wire format as before.
+5. `JSONFormatter` (`encoding/json`) is the default `Formatter`. A nil marshaler (and nil callback) means
+   `FromFormatter(JSONFormatter{})`, the same wire format as before.
 6. `ConsumerTopicConfig.Formatter`, `ProducerTopicConfig.Formatter`, `SchemaID` and `SchemaRegistry` are removed, with
    their `GetFormatter()` and `GetSchemaID()` accessors and the `CustomFmt`, `AvroSchemaRegistry`,
    `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants. Both topic configs gain `Marshaler Marshaler` plus their
@@ -118,7 +118,7 @@ cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t", For
 // after (v3)
 import "github.com/zillow/zfmt/zfmtproto"
 cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
-	Marshaler: zkafka.FromCodec(zfmtproto.RawFormatter{})}
+	Marshaler: zkafka.FromFormatter(zfmtproto.RawFormatter{})}
 // or as a per-direction callback:
 cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
 	Unmarshal: (zfmtproto.RawFormatter{}).Unmarshal}
@@ -126,11 +126,11 @@ cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
 
 | v2 | v3 | Package |
 |---|---|---|
-| `zfmt.JSONFmt` (or unset) | leave `Marshaler`/`Marshal`/`Unmarshal` nil, or `zkafka.FromCodec(zkafka.JSONCodec{})` | `zkafka` |
-| `zfmt.StringFmt` | `zkafka.FromCodec(zfmtbytes.Formatter{})` | `github.com/zillow/zfmt/zfmtbytes` |
-| `zfmt.ProtoRawFmt` / `ProtoBase64Fmt` / `ProtoJSONFmt` | `zkafka.FromCodec(zfmtproto.RawFormatter{})` / `Base64Formatter{}` / `JSONFormatter{}` | `github.com/zillow/zfmt/zfmtproto` |
-| `zfmt.AvroFmt` | `zkafka.FromCodec(zfmtavro.NewFormatter())` | `github.com/zillow/zfmt/zfmtavro` |
-| `zfmt.AvroSchemaFmt` + `SchemaID` | `zkafka.FromCodec(zfmtavro.NewSchematizedFormatter(id))` | `github.com/zillow/zfmt/zfmtavro` |
+| `zfmt.JSONFmt` (or unset) | leave `Marshaler`/`Marshal`/`Unmarshal` nil, or `zkafka.FromFormatter(zkafka.JSONFormatter{})` | `zkafka` |
+| `zfmt.StringFmt` | `zkafka.FromFormatter(zfmtbytes.Formatter{})` | `github.com/zillow/zfmt/zfmtbytes` |
+| `zfmt.ProtoRawFmt` / `ProtoBase64Fmt` / `ProtoJSONFmt` | `zkafka.FromFormatter(zfmtproto.RawFormatter{})` / `Base64Formatter{}` / `JSONFormatter{}` | `github.com/zillow/zfmt/zfmtproto` |
+| `zfmt.AvroFmt` | `zkafka.FromFormatter(zfmtavro.NewFormatter())` | `github.com/zillow/zfmt/zfmtavro` |
+| `zfmt.AvroSchemaFmt` + `SchemaID` | `zkafka.FromFormatter(zfmtavro.NewSchematizedFormatter(id))` | `github.com/zillow/zfmt/zfmtavro` |
 | `zfmt.JSONSchemaFmt` + `SchemaID` | `zkafkasr.NewJSONMarshaler(cfg)`; zfmt no longer ships a schematized JSON formatter | `github.com/zillow/zkafka/zkafkasr` |
 | `zfmt.ProtoSchemaDeprecatedFmt` | Removed. It never interoperated with schema registry; use `zkafkasr.NewProtoMarshaler(cfg)` | `github.com/zillow/zkafka/zkafkasr` |
 | `zkafka.AvroSchemaRegistry` + `SchemaRegistry` | `zkafkasr.NewAvroMarshaler(cfg)` | `github.com/zillow/zkafka/zkafkasr` |

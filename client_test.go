@@ -189,7 +189,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic"},
-				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
+				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -198,14 +198,14 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:             FromCodec(JSONCodec{}),
+					Marshaler:             FromFormatter(JSONFormatter{}),
 					ReadTimeoutMillis:     new(1000),
 					ProcessTimeoutMillis:  new(60000),
 					SessionTimeoutMillis:  new(61000),
 					MaxPollIntervalMillis: new(61000),
 				},
 				logger:    NoopLogger{},
-				marshaler: FromCodec(stringFormatter{}),
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -222,7 +222,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic", ReadTimeoutMillis: new(10000), ProcessTimeoutMillis: new(10000), SessionTimeoutMillis: new(20000), MaxPollIntervalMillis: new(21000)},
-				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
+				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -231,14 +231,14 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:             FromCodec(JSONCodec{}),
+					Marshaler:             FromFormatter(JSONFormatter{}),
 					ReadTimeoutMillis:     new(10000),
 					ProcessTimeoutMillis:  new(10000),
 					SessionTimeoutMillis:  new(20000),
 					MaxPollIntervalMillis: new(21000),
 				},
 				logger:    NoopLogger{},
-				marshaler: FromCodec(stringFormatter{}),
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -353,21 +353,21 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
-				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
+				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:    FromCodec(JSONCodec{}),
+					Marshaler:    FromFormatter(JSONFormatter{}),
 					NagleDisable: new(true),
 					LingerMillis: 0,
 				},
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
-				marshaler: FromCodec(stringFormatter{}),
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -383,21 +383,21 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic", LingerMillis: 1, NagleDisable: new(false)},
-				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
+				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:    FromCodec(JSONCodec{}),
+					Marshaler:    FromFormatter(JSONFormatter{}),
 					NagleDisable: new(false),
 					LingerMillis: 1,
 				},
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
-				marshaler: FromCodec(stringFormatter{}),
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -474,20 +474,20 @@ func TestClient_Close(t *testing.T) {
 	r1, err := newReader(readerArgs{
 		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
 		cCfg: ConsumerTopicConfig{
-			Marshaler: FromCodec(stringFormatter{}),
+			Marshaler: FromFormatter(stringFormatter{}),
 		},
 		consumerProvider: m,
-		marshaler:        FromCodec(stringFormatter{}),
+		marshaler:        FromFormatter(stringFormatter{}),
 		l:                &NoopLogger{},
 	})
 	require.NoError(t, err)
 	r2, err := newReader(readerArgs{
 		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
 		cCfg: ConsumerTopicConfig{
-			Marshaler: FromCodec(stringFormatter{}),
+			Marshaler: FromFormatter(stringFormatter{}),
 		},
 		consumerProvider: m,
-		marshaler:        FromCodec(stringFormatter{}),
+		marshaler:        FromFormatter(stringFormatter{}),
 		l:                &NoopLogger{},
 	})
 	require.NoError(t, err)
@@ -672,7 +672,7 @@ func Test_makeConfig_Consumer(t *testing.T) {
 					ClientID:    "clientid",
 					GroupID:     "group",
 					Topic:       "",
-					Marshaler:   FromCodec(stringFormatter{}),
+					Marshaler:   FromFormatter(stringFormatter{}),
 					Transaction: true,
 				},
 			},
@@ -689,7 +689,7 @@ func Test_makeConfig_Consumer(t *testing.T) {
 					ClientID:    "clientid",
 					GroupID:     "group",
 					Topic:       "",
-					Marshaler:   FromCodec(stringFormatter{}),
+					Marshaler:   FromFormatter(stringFormatter{}),
 					Transaction: true,
 				},
 			},
@@ -1137,8 +1137,8 @@ func Test_makeConfig_Producer(t *testing.T) {
 
 func assertEqual(t *testing.T, got, want any, opts ...cmp.Option) {
 	t.Helper()
-	// topic configs hold a FromCodec adapter; compare the codec it wraps rather than refusing the unexported field
-	opts = append(opts, cmp.AllowUnexported(codecMarshaler{}))
+	// topic configs hold a FromFormatter adapter; compare the formatter it wraps rather than refusing the unexported field
+	opts = append(opts, cmp.AllowUnexported(formatterMarshaler{}))
 	if diff := cmp.Diff(got, want, opts...); diff != "" {
 		diff = fmt.Sprintf("\ngot: -\nwant: +\n%s", diff)
 		t.Fatal(diff)
@@ -1187,7 +1187,7 @@ func TestClient_ReaderWriter_PerDirectionCallbacksAndSettingsOverrides(t *testin
 	w1, err := c.Writer(t.Context(), ProducerTopicConfig{
 		ClientID:  "w1",
 		Topic:     "cb-topic",
-		Marshaler: FromCodec(JSONCodec{}),
+		Marshaler: FromFormatter(JSONFormatter{}),
 		Marshal: func(v any) ([]byte, error) {
 			return []byte("cb:" + v.(string)), nil
 		},
@@ -1201,7 +1201,7 @@ func TestClient_ReaderWriter_PerDirectionCallbacksAndSettingsOverrides(t *testin
 		ClientID:  "r1",
 		GroupID:   "g1",
 		Topic:     "cb-topic",
-		Marshaler: FromCodec(JSONCodec{}),
+		Marshaler: FromFormatter(JSONFormatter{}),
 		Unmarshal: func(data []byte, v any) error {
 			*(v.(*string)) = "decoded:" + string(data)
 			return nil

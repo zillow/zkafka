@@ -74,8 +74,8 @@ type ConsumerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromCodec(JSONCodec{}).
-	// Use FromCodec to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromFormatter(JSONFormatter{}).
+	// Use FromFormatter to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
 	Marshaler Marshaler
 
 	// Unmarshal overrides Marshaler.Unmarshal when set. Precedence: Unmarshal > Marshaler > JSON.
@@ -159,8 +159,8 @@ type ProducerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromCodec(JSONCodec{}).
-	// Use FromCodec to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromFormatter(JSONFormatter{}).
+	// Use FromFormatter to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
 	Marshaler Marshaler
 
 	// Marshal overrides Marshaler.Marshal when set. Precedence: Marshal > Marshaler > JSON.

@@ -275,18 +275,18 @@ special processing of these messages.
 
 Every reader and writer owns a `zkafka.Marshaler`, which converts between Go values and the bytes of the Kafka
 message value. It is set in code through the `Marshaler` field of `ProducerTopicConfig` / `ConsumerTopicConfig`.
-When the field is nil, `zkafka.FromCodec(zkafka.JSONCodec{})` (`encoding/json`) is used.
+When the field is nil, `zkafka.FromFormatter(zkafka.JSONFormatter{})` (`encoding/json`) is used.
 
 A `Marshaler` receives the topic with each value, which schema registry marshalers need. Most formatters don't,
-and implement the simpler `zkafka.Codec` instead:
+and implement the simpler `zkafka.Formatter` instead:
 
 ```go
 Marshal(v any) ([]byte, error)
 Unmarshal(b []byte, v any) error
 ```
 
-`zkafka.FromCodec` adapts a `Codec` to a `Marshaler`. The formatters in [zfmt](https://github.com/zillow/zfmt)
-(`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`) are all codecs, as is anything you write with those two methods:
+`zkafka.FromFormatter` adapts a `Formatter` to a `Marshaler`. The formatters in [zfmt](https://github.com/zillow/zfmt)
+(`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`) are all formatters, as is anything you write with those two methods:
 
 ```go
 import "github.com/zillow/zfmt/zfmtproto"
@@ -294,7 +294,7 @@ import "github.com/zillow/zfmt/zfmtproto"
 pcfg := zkafka.ProducerTopicConfig{
    ClientID:  "myclientid",
    Topic:     "mytopic",
-   Marshaler: zkafka.FromCodec(zfmtproto.RawFormatter{}),
+   Marshaler: zkafka.FromFormatter(zfmtproto.RawFormatter{}),
 }
 ```
 

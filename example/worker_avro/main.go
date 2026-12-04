@@ -54,7 +54,7 @@ func main() {
 		//GroupID: "zkafka/example/example-consumer",
 		Topic: "zkafka-example-topic",
 		// The marshaler decodes each message's value when the processor calls msg.Decode(). Here it is the schema
-		// registry avro marshaler; zkafka.FromCodec wraps a plain codec such as a zfmt formatter instead.
+		// registry avro marshaler; zkafka.FromFormatter wraps a plain formatter such as a zfmt formatter instead.
 		Marshaler: marshaler,
 		AdditionalProps: map[string]any{
 			// only important the first time a consumer group connects. Subsequent connections will start

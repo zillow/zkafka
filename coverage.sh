@@ -17,11 +17,13 @@ topdir=$(pwd)
 root_res=$topdir/root.res
 sr_res=$topdir/sr.res
 source_res=$topdir/source.res
+testfmt_res=$topdir/testfmt.res
 
 # go cover formatted files
 root_out=$topdir/root.out
 sr_out=$topdir/sr.out
 source_out=$topdir/source.out
+testfmt_out=$topdir/testfmt.out
 
 cover_out=$topdir/cover.out
 
@@ -29,6 +31,7 @@ function quit() {
   echo "Error in coverage.sh. Stopping processing";
   exit;
 }
+
 go test --tags=evolution_test -c -coverpkg=$pck1 -covermode=atomic -o "$root_res" $pck1
 go tool test2json -t "$root_res" -test.v -test.coverprofile "$root_out"
 
@@ -41,6 +44,10 @@ go tool test2json -t "$root_res" -test.v -test.coverprofile "$root_out"
 (cd "$topdir/test" && go test --tags=evolution_test -c -coverpkg=$coverpkgs -covermode=atomic -o "$source_res" .)
 (cd "$topdir/test" && go tool test2json -t "$source_res" -test.v -test.coverprofile "$source_out")
 
+# testfmt/ is its own module for zkafka+zfmt integration tests; stitch its coverage into the main report.
+(cd "$topdir/testfmt" && go test -c -coverpkg=$pck1 -covermode=atomic -o "$testfmt_res" .)
+(cd "$topdir/testfmt" && go tool test2json -t "$testfmt_res" -test.v -test.coverprofile "$testfmt_out")
+
 # delete aggregate file
 rm -f "$cover_out"
 
@@ -48,6 +55,7 @@ rm -f "$cover_out"
 cat "$root_out" >> "$cover_out"
 tail -n+2 "$sr_out" >> "$cover_out"
 tail -n+2 "$source_out" >> "$cover_out"
+tail -n+2 "$testfmt_out" >> "$cover_out"
 
 # print aggregated results (run from test/, which resolves both zkafka/v3 and zkafkasr)
 (cd "$topdir/test" && go tool cover -func="$cover_out")

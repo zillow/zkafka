@@ -1,5 +1,5 @@
 # Directories containing independent Go modules.
-MODULE_DIRS = . zkafkasr example test
+MODULE_DIRS = . zkafkasr example test testfmt
 GOLANGCI_VERSION=2.15.0
 AVRO_CMD_PATH=github.com/confluentinc/confluent-avro-go/v2/cmd/avrogen@v2.32.0
 

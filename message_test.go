@@ -201,12 +201,10 @@ func TestMessage_Done(t *testing.T) {
 			}
 			// call done multiple times and function should still return
 			var wg sync.WaitGroup
-			wg.Add(3)
 			for range 3 {
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					m.DoneWithContext(context.Background())
-				}()
+				})
 			}
 			wg.Wait()
 			require.True(t, isCalled, "doneFunc should have been called at least once")

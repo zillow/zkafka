@@ -6,6 +6,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/zillow/zfmt/zfmtjson v1.0.0-alpha.1
 	github.com/zillow/zkafka/v3 v3.0.0
+	github.com/zillow/zkafka/zkafkasr v0.0.0
 )
 
 require (
@@ -54,4 +55,7 @@ require (
 // dependency and stays on its own Go version.
 //
 // TODO: drop the zkafka replace directive once github.com/zillow/zkafka/v3 is released.
-replace github.com/zillow/zkafka/v3 => ../
+replace (
+	github.com/zillow/zkafka/v3 => ../
+	github.com/zillow/zkafka/zkafkasr => ../zkafkasr
+)

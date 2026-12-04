@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/zillow/zkafka/v3"
-	"github.com/zillow/zkafka/v3/zkafkasr"
+	"github.com/zillow/zkafka/zkafkasr"
 )
 
 //go:embed event.avsc

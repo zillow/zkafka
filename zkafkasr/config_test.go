@@ -56,6 +56,20 @@ func TestConfig_client_CreatesClientForURL(t *testing.T) {
 	require.NotNil(t, got)
 }
 
+func TestConfig_client_SharesOneClientPerURL(t *testing.T) {
+	// arrange
+	cfg := Config{URL: "mock://" + t.Name()}
+
+	// act
+	first, err1 := cfg.client()
+	second, err2 := cfg.client()
+
+	// assert
+	require.NoError(t, err1)
+	require.NoError(t, err2)
+	require.Same(t, first, second)
+}
+
 func TestConfig_client_RequiresURLOrClient(t *testing.T) {
 	// arrange
 	cfg := Config{}

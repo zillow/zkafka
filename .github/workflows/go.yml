@@ -30,7 +30,9 @@ jobs:
 
       - name: Download Dependencies
         run: |
-          go mod download
+          for d in . zkafkasr test example; do
+            (cd "$d" && go mod download)
+          done
 
       - name: Run Kafka KRaft Broker
         uses: spicyparrot/kafka-kraft-action@v1.1.0

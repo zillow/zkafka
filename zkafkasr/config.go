@@ -1,13 +1,14 @@
 // Package zkafkasr provides zkafka marshalers that encode message values with Confluent Schema Registry
 // (avro, protobuf and JSON schema), prefixing each payload with the Confluent wire format header.
 //
-// It is a separate package so that zkafka users who don't use schema registry don't link the avro,
-// protobuf and JSON schema serdes it depends on.
+// It is a separate Go module so that zkafka users who don't use schema registry don't pull the avro,
+// protobuf and JSON schema serdes into their module graph.
 package zkafkasr
 
 import (
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/schemaregistry"
 	"github.com/confluentinc/confluent-kafka-go/v2/schemaregistry/serde"
@@ -16,12 +17,23 @@ import (
 // headerLen is the length of the Confluent wire format header: a 0 magic byte and a 4 byte schema ID.
 const headerLen = 5
 
+// urlClients caches one schemaregistry.Client per URL, initialized once via sync.OnceValues.
+var (
+	urlClientsMu sync.Mutex
+	urlClients   = make(map[string]*urlClientEntry)
+)
+
+type urlClientEntry struct {
+	init func() (schemaregistry.Client, error)
+}
+
 // Config configures a schema registry marshaler.
 type Config struct {
-	// URL is the schema registry URL. It is ignored when Client is set.
+	// URL is the schema registry URL. It is ignored when Client is set. When Client is nil, marshalers
+	// constructed with the same URL share one cached client and its schema/ID caches.
 	URL string
-	// Client is an optional schema registry client. Set it to share one client, and its schema and ID
-	// caches, across the marshalers of several topics. When nil, the marshaler creates its own client for URL.
+	// Client is an optional schema registry client. Set it to supply a pre-configured client (or an isolated
+	// mock client in tests). When nil, a shared client for URL is used.
 	Client schemaregistry.Client
 	// Serialization configures how values are written.
 	Serialization SerializationConfig
@@ -49,7 +61,7 @@ type DeserializationConfig struct {
 	Schema string
 }
 
-// client returns cfg.Client, or a new client for cfg.URL when Client is nil.
+// client returns cfg.Client, or a shared client cached per cfg.URL when Client is nil.
 func (c Config) client() (schemaregistry.Client, error) {
 	if c.Client != nil {
 		return c.Client, nil
@@ -57,9 +69,34 @@ func (c Config) client() (schemaregistry.Client, error) {
 	if c.URL == "" {
 		return nil, errors.New("zkafkasr: no schema registry URL or Client provided")
 	}
-	cl, err := schemaregistry.NewClient(schemaregistry.NewConfig(c.URL))
+	return clientForURL(c.URL)
+}
+
+func clientForURL(url string) (schemaregistry.Client, error) {
+	urlClientsMu.Lock()
+	entry, ok := urlClients[url]
+	if !ok {
+		entry = &urlClientEntry{
+			init: sync.OnceValues(func() (schemaregistry.Client, error) {
+				cl, err := schemaregistry.NewClient(schemaregistry.NewConfig(url))
+				if err != nil {
+					return nil, fmt.Errorf("zkafkasr: create schema registry client: %w", err)
+				}
+				return cl, nil
+			}),
+		}
+		urlClients[url] = entry
+	}
+	urlClientsMu.Unlock()
+
+	cl, err := entry.init()
 	if err != nil {
-		return nil, fmt.Errorf("zkafkasr: create schema registry client: %w", err)
+		urlClientsMu.Lock()
+		if urlClients[url] == entry {
+			delete(urlClients, url)
+		}
+		urlClientsMu.Unlock()
+		return nil, err
 	}
 	return cl, nil
 }

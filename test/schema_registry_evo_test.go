@@ -23,7 +23,7 @@ import (
 	"github.com/zillow/zkafka/v3/test/evolution/json2"
 	"github.com/zillow/zkafka/v3/test/evolution/proto1"
 	"github.com/zillow/zkafka/v3/test/evolution/proto2"
-	"github.com/zillow/zkafka/v3/zkafkasr"
+	"github.com/zillow/zkafka/zkafkasr"
 )
 
 // Test_SchemaRegistryReal_Avro_AutoRegisterSchemas_BackwardCompatibleSchemasCanBeRegisteredAndReadFrom tests

@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/zillow/zkafka/v3"
-	"github.com/zillow/zkafka/v3/zkafkasr"
+	"github.com/zillow/zkafka/zkafkasr"
 )
 
 // newAvroMarshaler builds a schema registry avro marshaler, failing the test if the config is rejected.

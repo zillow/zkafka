@@ -17,7 +17,7 @@ import (
 	avro1x "github.com/zillow/zkafka/v3/test/evolution/avro1x"
 	"github.com/zillow/zkafka/v3/test/evolution/json1"
 	"github.com/zillow/zkafka/v3/test/evolution/proto1"
-	"github.com/zillow/zkafka/v3/zkafkasr"
+	"github.com/zillow/zkafka/zkafkasr"
 )
 
 //go:embed evolution/schema_1.avsc
@@ -66,7 +66,7 @@ func Test_SchemaRegistry_AutoRegisterSchemasFalse_WillNotWriteMessage(t *testing
 	}
 
 	_, err = writer1.Write(ctx, evt1)
-	require.ErrorContains(t, err, "failed to get avro schema by id")
+	require.ErrorContains(t, err, "zkafkasr: get avro schema id for topic")
 }
 
 // An avro writer needs a schema: auto registration registers the configured schema, it can't infer one from
@@ -313,7 +313,7 @@ func Test_SchemaRegistry_Proto_SubjectNameSpecification(t *testing.T) {
 	assertEqual(t, evt1, receivedEvt1, cmpopts.IgnoreUnexported(proto1.DummyEvent{}))
 }
 
-func Test_SchemaRegistry_Json_SubjectNameSpecification(t *testing.T) {
+func Test_SchemaRegistry_JSON_SubjectNameSpecification(t *testing.T) {
 	defer recoverThenFail(t)
 	checkShouldSkipTest(t, enableKafkaBrokerTest)
 

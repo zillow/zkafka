@@ -1,6 +1,8 @@
 package zkafka
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -285,4 +287,84 @@ func Test_getDefaultProducerTopicConfigSpecialCase(t *testing.T) {
 			assertEqual(t, tt.args.conf, tt.want)
 		})
 	}
+}
+
+func Test_makeProducerConfig_AlwaysSetsLingerMillis(t *testing.T) {
+	for _, linger := range []int{-1, 0, 25} {
+		cfgMap, err := makeProducerConfig(
+			Config{BootstrapServers: []string{"localhost:9092"}},
+			ProducerTopicConfig{ClientID: "c", Topic: "t", LingerMillis: linger},
+		)
+		require.NoError(t, err)
+		got, ok := cfgMap[lingerMs]
+		require.True(t, ok, "linger.ms should always be set")
+		require.Equal(t, linger, got)
+	}
+}
+
+// TestConfig_UnupdatedFormatterKey_Behavior demonstrates Acceptance Criterion 1:
+// what happens in application code and on the wire when a service upgrades from zkafka v2 to v3
+// without updating its config formatter wiring.
+func TestConfig_UnupdatedFormatterKey_Behavior(t *testing.T) {
+	// v2 JSON config used string "formatter" (and "schemaRegistry") keys.
+	legacyConsumerJSON := []byte(`{
+		"ClientID": "orders-consumer",
+		"GroupID": "team/orders/reader",
+		"Topic": "orders",
+		"Formatter": "avro_schema_registry",
+		"SchemaRegistry": {"URL": "http://schema-registry:8081"}
+	}`)
+	legacyProducerJSON := []byte(`{
+		"ClientID": "orders-producer",
+		"Topic": "orders",
+		"Formatter": "avro_schema_registry"
+	}`)
+
+	t.Run("strict JSON decoding fails loudly on removed Formatter key", func(t *testing.T) {
+		var cfg ConsumerTopicConfig
+		dec := json.NewDecoder(bytes.NewReader(legacyConsumerJSON))
+		dec.DisallowUnknownFields()
+		err := dec.Decode(&cfg)
+		require.Error(t, err)
+		require.ErrorContains(t, err, `unknown field "Formatter"`)
+	})
+
+	t.Run("JSON string in Marshaler key fails loudly during unmarshal", func(t *testing.T) {
+		var cfg ConsumerTopicConfig
+		err := json.Unmarshal([]byte(`{"ClientID":"c","GroupID":"g","Topic":"t","Marshaler":"avro_schema_registry"}`), &cfg)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "cannot unmarshal string")
+	})
+
+	t.Run("lenient JSON decoding drops legacy Formatter key so wire format defaults to JSON", func(t *testing.T) {
+		// Standard encoding/json.Unmarshal ignores unknown fields, leaving Marshaler nil.
+		var pCfg ProducerTopicConfig
+		require.NoError(t, json.Unmarshal(legacyProducerJSON, &pCfg))
+		require.Nil(t, pCfg.Marshaler)
+		require.Nil(t, pCfg.Marshal)
+
+		// Producer: defaults to JSON and writes JSON bytes onto the wire instead of Avro/Confluent binary.
+		m := resolveMarshaler(pCfg.Marshaler, pCfg.Marshal, nil)
+		wireBytes, err := m.Marshal(MarshalRequest{Topic: pCfg.Topic, Value: testJSONEvent{Name: "order-1", Age: 5}})
+		require.NoError(t, err)
+		require.JSONEq(t, `{"name":"order-1","age":5}`, string(wireBytes))
+
+		// Consumer: defaults to JSON, so decoding a Confluent wire-format Avro message (magic byte 0x00 + 4-byte schema ID)
+		// fails loudly with a JSON syntax error rather than silently producing corrupt zero values.
+		var cCfg ConsumerTopicConfig
+		require.NoError(t, json.Unmarshal(legacyConsumerJSON, &cCfg))
+		require.Nil(t, cCfg.Marshaler)
+		require.Nil(t, cCfg.Unmarshal)
+
+		confluentWireAvro := []byte{0x00, 0x00, 0x00, 0x00, 0x01, 0x0e, 'o', 'r', 'd', 'e', 'r', '-', '1', 0x0a}
+		msg := &Message{
+			Topic:     cCfg.Topic,
+			Value:     confluentWireAvro,
+			Marshaler: resolveMarshaler(cCfg.Marshaler, nil, cCfg.Unmarshal),
+		}
+		var out testJSONEvent
+		err = msg.Decode(&out)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "invalid character")
+	})
 }

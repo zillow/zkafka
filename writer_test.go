@@ -398,7 +398,7 @@ func Test_WithHeadersUpdatesOnConflict(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	opt := NewWriteOption(WithHeaders(map[string]string{
+	opt := NewWriteSettings(WithHeaders(map[string]string{
 		"abc": "def",
 	}))
 	msg := &kafka.Message{
@@ -565,8 +565,9 @@ func TestWriter_WithOptions(t *testing.T) {
 	require.Nil(t, w.marshaler, "expected nil marshaler")
 
 	settings := WriterSettings{}
-	WMarshalerOption(FromCodec(stringFormatter{}))(&settings)
-	require.NotNil(t, settings.marshaler, "expected non-nil marshaler")
+	opt := WriterOption(func(s *WriterSettings) { s.Marshaler = FromCodec(stringFormatter{}) })
+	opt(&settings)
+	require.NotNil(t, settings.Marshaler, "expected non-nil marshaler")
 }
 
 func Test_writeAttributeCarrier_Set(t *testing.T) {
@@ -605,25 +606,25 @@ func (l *testLifecycleHooks) PostAck(ctx context.Context, meta LifecyclePostAckM
 	return nil
 }
 
-func TestNewWriteOption_MergesOptionsInOrderAndSkipsNil(t *testing.T) {
+func TestNewWriteSettings_MergesOptionsInOrderAndSkipsNil(t *testing.T) {
 	// arrange
 	first := WithHeaders(map[string]string{"a": "1", "b": "1"})
 	second := WithHeaders(map[string]string{"b": "2"})
 
 	// act
-	got := NewWriteOption(first, nil, second, WithHeaders(nil))
+	got := NewWriteSettings(first, nil, second, WithHeaders(nil))
 
 	// assert
-	require.Equal(t, WriteOption{Headers: map[string]string{"a": "1", "b": "2"}}, got)
+	require.Equal(t, WriteSettings{Headers: map[string]string{"a": "1", "b": "2"}}, got)
 }
 
-func TestNewWriteOption_NoOptions(t *testing.T) {
+func TestNewWriteSettings_NoOptions(t *testing.T) {
 	// arrange
-	var opts []func(*WriteOption)
+	var opts []WriteOption
 
 	// act
-	got := NewWriteOption(opts...)
+	got := NewWriteSettings(opts...)
 
 	// assert
-	require.Equal(t, WriteOption{}, got)
+	require.Equal(t, WriteSettings{}, got)
 }

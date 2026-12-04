@@ -80,20 +80,26 @@ func newReader(args readerArgs) (*KReader, error) {
 		return nil, err
 	}
 
+	s := ReaderSettings{
+		Marshaler: marshaler,
+		Unmarshal: topicConfig.Unmarshal,
+	}
+	if s.Marshaler == nil {
+		s.Marshaler = topicConfig.Marshaler
+	}
+	for _, opt := range args.opts {
+		if opt != nil {
+			opt(&s)
+		}
+	}
+
 	r := &KReader{
 		consumer:    consumer,
 		topicConfig: topicConfig,
-		marshaler:   marshaler,
+		marshaler:   resolveMarshaler(s.Marshaler, nil, s.Unmarshal),
 		logger:      logger,
 		lifecycle:   args.hooks,
 		tCommitMgr:  newTopicCommitMgr(),
-	}
-	s := ReaderSettings{}
-	for _, opt := range args.opts {
-		opt(&s)
-	}
-	if s.marshaler != nil {
-		r.marshaler = s.marshaler
 	}
 	return r, nil
 }
@@ -316,21 +322,14 @@ func getTopicName(topicName *string) string {
 	return topic
 }
 
+// ReaderSettings holds the configuration applied when creating a Reader.
 type ReaderSettings struct {
-	marshaler Marshaler
+	Marshaler Marshaler
+	Unmarshal func(data []byte, v any) error
 }
 
-// ReaderOption is a function that modify the KReader configurations
+// ReaderOption is a function that modifies the KReader configuration.
 type ReaderOption func(*ReaderSettings)
-
-// RMarshalerOption sets the marshaler for this reader
-func RMarshalerOption(marshaler Marshaler) ReaderOption {
-	return func(s *ReaderSettings) {
-		if marshaler != nil {
-			s.marshaler = marshaler
-		}
-	}
-}
 
 type TopicPartition struct {
 	Partition int32
@@ -340,10 +339,4 @@ type TopicPartition struct {
 type Assignment struct {
 	Partition int32
 	Topic     string
-}
-
-// RCodecOption overrides the topic config's marshaler for this reader with FromCodec(codec), for example a zfmt
-// formatter.
-func RCodecOption(codec Codec) ReaderOption {
-	return RMarshalerOption(FromCodec(codec))
 }

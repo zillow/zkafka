@@ -54,7 +54,7 @@ func (mr *MockWriterMockRecorder) Close() *gomock.Call {
 }
 
 // Write mocks base method.
-func (m *MockWriter) Write(ctx context.Context, value any, opts ...func(*zkafka.WriteOption)) (zkafka.Response, error) {
+func (m *MockWriter) Write(ctx context.Context, value any, opts ...zkafka.WriteOption) (zkafka.Response, error) {
 	m.ctrl.T.Helper()
 	varargs := []any{ctx, value}
 	for _, a := range opts {
@@ -74,7 +74,7 @@ func (mr *MockWriterMockRecorder) Write(ctx, value any, opts ...any) *gomock.Cal
 }
 
 // WriteKey mocks base method.
-func (m *MockWriter) WriteKey(ctx context.Context, key string, value any, opts ...func(*zkafka.WriteOption)) (zkafka.Response, error) {
+func (m *MockWriter) WriteKey(ctx context.Context, key string, value any, opts ...zkafka.WriteOption) (zkafka.Response, error) {
 	m.ctrl.T.Helper()
 	varargs := []any{ctx, key, value}
 	for _, a := range opts {
@@ -94,7 +94,7 @@ func (mr *MockWriterMockRecorder) WriteKey(ctx, key, value any, opts ...any) *go
 }
 
 // WriteRaw mocks base method.
-func (m *MockWriter) WriteRaw(ctx context.Context, key *string, value []byte, opts ...func(*zkafka.WriteOption)) (zkafka.Response, error) {
+func (m *MockWriter) WriteRaw(ctx context.Context, key *string, value []byte, opts ...zkafka.WriteOption) (zkafka.Response, error) {
 	m.ctrl.T.Helper()
 	varargs := []any{ctx, key, value}
 	for _, a := range opts {

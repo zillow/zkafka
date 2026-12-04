@@ -96,3 +96,55 @@ func Test_defaultMarshaler_IsJSON(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"name":"lydia","age":3}`, string(b))
 }
+
+func Test_resolveMarshaler_Precedence(t *testing.T) {
+	t.Run("nil marshaler and callbacks default to JSON", func(t *testing.T) {
+		m := resolveMarshaler(nil, nil, nil)
+		b, err := m.Marshal(MarshalRequest{Topic: "t", Value: testJSONEvent{Name: "a", Age: 1}})
+		require.NoError(t, err)
+		require.JSONEq(t, `{"name":"a","age":1}`, string(b))
+
+		var out testJSONEvent
+		require.NoError(t, m.Unmarshal(UnmarshalRequest{Topic: "t", Data: b, Target: &out}))
+		require.Equal(t, testJSONEvent{Name: "a", Age: 1}, out)
+	})
+
+	t.Run("marshal callback overrides Marshaler.Marshal while Unmarshal delegates to Marshaler", func(t *testing.T) {
+		rec := &recordingCodec{}
+		m := resolveMarshaler(
+			FromCodec(rec),
+			func(v any) ([]byte, error) { return []byte("from-callback"), nil },
+			nil,
+		)
+
+		b, err := m.Marshal(MarshalRequest{Topic: "t", Value: "x"})
+		require.NoError(t, err)
+		require.Equal(t, []byte("from-callback"), b)
+		require.Empty(t, rec.marshaled)
+
+		require.NoError(t, m.Unmarshal(UnmarshalRequest{Topic: "t", Data: []byte("raw"), Target: new(string)}))
+		require.Equal(t, [][]byte{[]byte("raw")}, rec.unmarshaled)
+	})
+
+	t.Run("unmarshal callback overrides Marshaler.Unmarshal while Marshal delegates to Marshaler", func(t *testing.T) {
+		rec := &recordingCodec{}
+		var gotData []byte
+		m := resolveMarshaler(
+			FromCodec(rec),
+			nil,
+			func(data []byte, v any) error {
+				gotData = append([]byte(nil), data...)
+				return nil
+			},
+		)
+
+		b, err := m.Marshal(MarshalRequest{Topic: "t", Value: "v"})
+		require.NoError(t, err)
+		require.Equal(t, []byte("encoded"), b)
+		require.Equal(t, []any{"v"}, rec.marshaled)
+
+		require.NoError(t, m.Unmarshal(UnmarshalRequest{Topic: "t", Data: []byte("wire"), Target: new(string)}))
+		require.Equal(t, []byte("wire"), gotData)
+		require.Empty(t, rec.unmarshaled)
+	})
+}

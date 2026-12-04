@@ -22,9 +22,10 @@ type UnmarshalRequest struct {
 
 // Marshaler converts between Go values and kafka message values. Readers and writers use it to encode values
 // for Write and to decode them for Message.Decode. The requests carry the topic, which schema registry
-// marshalers (see package zkafkasr) need to find the subject.
+// marshalers (see module github.com/zillow/zkafka/zkafkasr) need to find the subject.
 //
-// Most formatters don't need the topic and implement Codec instead; adapt one with FromCodec.
+// Most formatters don't need the topic and implement Codec instead; adapt one with FromCodec, or set the
+// per-direction Marshal / Unmarshal callbacks on ProducerTopicConfig / ConsumerTopicConfig directly.
 type Marshaler interface {
 	Marshal(req MarshalRequest) ([]byte, error)
 	Unmarshal(req UnmarshalRequest) error
@@ -73,10 +74,48 @@ func (JSONCodec) Unmarshal(b []byte, v any) error {
 
 var (
 	_ Marshaler = codecMarshaler{}
+	_ Marshaler = callbackMarshaler{}
 	_ Codec     = JSONCodec{}
 )
 
 // defaultMarshaler is the marshaler used when a topic config or message has none.
 func defaultMarshaler() Marshaler {
 	return FromCodec(JSONCodec{})
+}
+
+// resolveMarshaler returns the effective Marshaler for a reader or writer.
+// Precedence: per-direction callback > m > defaultMarshaler() (JSON).
+func resolveMarshaler(m Marshaler, marshal func(v any) ([]byte, error), unmarshal func(data []byte, v any) error) Marshaler {
+	base := m
+	if base == nil {
+		base = defaultMarshaler()
+	}
+	if marshal == nil && unmarshal == nil {
+		return base
+	}
+	return callbackMarshaler{
+		base:      base,
+		marshal:   marshal,
+		unmarshal: unmarshal,
+	}
+}
+
+type callbackMarshaler struct {
+	base      Marshaler
+	marshal   func(v any) ([]byte, error)
+	unmarshal func(data []byte, v any) error
+}
+
+func (c callbackMarshaler) Marshal(req MarshalRequest) ([]byte, error) {
+	if c.marshal != nil {
+		return c.marshal(req.Value)
+	}
+	return c.base.Marshal(req)
+}
+
+func (c callbackMarshaler) Unmarshal(req UnmarshalRequest) error {
+	if c.unmarshal != nil {
+		return c.unmarshal(req.Data, req.Target)
+	}
+	return c.base.Unmarshal(req)
 }

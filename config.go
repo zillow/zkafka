@@ -78,6 +78,10 @@ type ConsumerTopicConfig struct {
 	// Use FromCodec to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
 	Marshaler Marshaler
 
+	// Unmarshal overrides Marshaler.Unmarshal when set. Precedence: Unmarshal > Marshaler > JSON.
+	// Method values from zfmt formatters (e.g. Unmarshal: f.Unmarshal) satisfy this directly.
+	Unmarshal func(data []byte, v any) error `json:"-"`
+
 	// Enable kafka transaction, default to false
 	Transaction bool
 
@@ -158,6 +162,10 @@ type ProducerTopicConfig struct {
 	// Marshaler encodes and decodes this topic's message values. Nil means JSON, FromCodec(JSONCodec{}).
 	// Use FromCodec to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
 	Marshaler Marshaler
+
+	// Marshal overrides Marshaler.Marshal when set. Precedence: Marshal > Marshaler > JSON.
+	// Method values from zfmt formatters (e.g. Marshal: f.Marshal) satisfy this directly.
+	Marshal func(v any) ([]byte, error) `json:"-"`
 
 	// Enable kafka transaction, default to false
 	Transaction bool
@@ -332,9 +340,7 @@ func makeProducerConfig(conf Config, topicConfig ProducerTopicConfig) (kafka.Con
 		configMap[deliveryTimeoutMs] = *topicConfig.DeliveryTimeoutMs
 	}
 
-	if topicConfig.LingerMillis >= 0 {
-		configMap[lingerMs] = topicConfig.LingerMillis
-	}
+	configMap[lingerMs] = topicConfig.LingerMillis
 
 	if topicConfig.NagleDisable != nil {
 		configMap[socketNagleDisable] = *topicConfig.NagleDisable

@@ -189,7 +189,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic"},
-				opts:        []ReaderOption{RMarshalerOption(FromCodec(stringFormatter{}))},
+				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -222,7 +222,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic", ReadTimeoutMillis: new(10000), ProcessTimeoutMillis: new(10000), SessionTimeoutMillis: new(20000), MaxPollIntervalMillis: new(21000)},
-				opts:        []ReaderOption{RMarshalerOption(FromCodec(stringFormatter{}))},
+				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -353,7 +353,7 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
-				opts:        []WriterOption{WMarshalerOption(FromCodec(stringFormatter{}))},
+				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
@@ -383,7 +383,7 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic", LingerMillis: 1, NagleDisable: new(false)},
-				opts:        []WriterOption{WMarshalerOption(FromCodec(stringFormatter{}))},
+				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromCodec(stringFormatter{}) }},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
@@ -1151,4 +1151,97 @@ func recoverThenFail(t *testing.T) {
 		fmt.Print(string(debug.Stack()))
 		t.Fatal(r)
 	}
+}
+
+func TestClient_ReaderWriter_PerDirectionCallbacksAndSettingsOverrides(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	var produced []byte
+	mockProd := mock_confluent.NewMockKafkaProducer(ctrl)
+	mockProd.EXPECT().Produce(gomock.Any(), gomock.Any()).DoAndReturn(func(msg *kafka.Message, dc chan kafka.Event) error {
+		produced = append([]byte(nil), msg.Value...)
+		go func() { dc <- msg }()
+		return nil
+	}).Times(2)
+	mockProd.EXPECT().Close().AnyTimes()
+
+	mockCons := mock_confluent.NewMockKafkaConsumer(ctrl)
+	mockCons.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).AnyTimes()
+	mockCons.EXPECT().ReadMessage(gomock.Any()).DoAndReturn(func(time.Duration) (*kafka.Message, error) {
+		return &kafka.Message{
+			TopicPartition: kafka.TopicPartition{Topic: new("cb-topic")},
+			Value:          produced,
+		}, nil
+	}).Times(2)
+	mockCons.EXPECT().Close().AnyTimes()
+
+	c := NewClient(
+		Config{BootstrapServers: []string{"localhost:9092"}},
+		WithProducerProvider(func(map[string]any) (KafkaProducer, error) { return mockProd, nil }),
+		WithConsumerProvider(func(map[string]any) (KafkaConsumer, error) { return mockCons, nil }),
+	)
+	defer func() { require.NoError(t, c.Close()) }()
+
+	// 1. TopicConfig Marshal/Unmarshal callbacks override Marshaler.
+	w1, err := c.Writer(t.Context(), ProducerTopicConfig{
+		ClientID:  "w1",
+		Topic:     "cb-topic",
+		Marshaler: FromCodec(JSONCodec{}),
+		Marshal: func(v any) ([]byte, error) {
+			return []byte("cb:" + v.(string)), nil
+		},
+	})
+	require.NoError(t, err)
+	_, err = w1.Write(t.Context(), "hello")
+	require.NoError(t, err)
+	require.Equal(t, []byte("cb:hello"), produced)
+
+	r1, err := c.Reader(t.Context(), ConsumerTopicConfig{
+		ClientID:  "r1",
+		GroupID:   "g1",
+		Topic:     "cb-topic",
+		Marshaler: FromCodec(JSONCodec{}),
+		Unmarshal: func(data []byte, v any) error {
+			*(v.(*string)) = "decoded:" + string(data)
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	msg1, err := r1.Read(t.Context())
+	require.NoError(t, err)
+	var out1 string
+	require.NoError(t, msg1.Decode(&out1))
+	require.Equal(t, "decoded:cb:hello", out1)
+
+	// 2. WriterSettings.Marshal and ReaderSettings.Unmarshal override topicConfig callbacks.
+	w2, err := c.Writer(t.Context(), ProducerTopicConfig{
+		ClientID: "w2",
+		Topic:    "cb-topic",
+		Marshal:  func(v any) ([]byte, error) { return []byte("wrong"), nil },
+	}, func(s *WriterSettings) {
+		s.Marshal = func(v any) ([]byte, error) { return []byte("opt:" + v.(string)), nil }
+	})
+	require.NoError(t, err)
+	_, err = w2.Write(t.Context(), "world")
+	require.NoError(t, err)
+	require.Equal(t, []byte("opt:world"), produced)
+
+	r2, err := c.Reader(t.Context(), ConsumerTopicConfig{
+		ClientID:  "r2",
+		GroupID:   "g2",
+		Topic:     "cb-topic",
+		Unmarshal: func([]byte, any) error { return errors.New("should be overridden") },
+	}, func(s *ReaderSettings) {
+		s.Unmarshal = func(data []byte, v any) error {
+			*(v.(*string)) = "opt-decoded:" + string(data)
+			return nil
+		}
+	})
+	require.NoError(t, err)
+	msg2, err := r2.Read(t.Context())
+	require.NoError(t, err)
+	var out2 string
+	require.NoError(t, msg2.Decode(&out2))
+	require.Equal(t, "opt-decoded:opt:world", out2)
 }

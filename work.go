@@ -802,9 +802,11 @@ func selectPartitionIndex(key *string, partitionCount int) (int, error) {
 	if partitionCount <= 0 {
 		return 0, errors.New("partitionCount must be greater than 0")
 	}
-	seed := uuid.NewString()
+	var seed string
 	if key != nil {
 		seed = *key
+	} else {
+		seed = uuid.NewString()
 	}
 	h := fnv.New32a()
 	_, err := h.Write([]byte(seed))

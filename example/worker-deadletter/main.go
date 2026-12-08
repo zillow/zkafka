@@ -63,7 +63,10 @@ func main() {
 
 	wf := zkafka.NewWorkFactory(client)
 	// Register a processor which is executed per message.
-	work := wf.Create(topicConfig, &Processor{})
+	work, err := wf.Create(topicConfig, &Processor{})
+	if err != nil {
+		log.Panic(err)
+	}
 	if err := work.Run(ctx, shutdown); err != nil {
 		log.Panic(err)
 	}

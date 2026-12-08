@@ -76,7 +76,8 @@ func TestWork_WithOptions(t *testing.T) {
 
 	wf := NewWorkFactory(FakeClient{}, WithTracerProvider(tp), WithTextMapPropagator(propagator))
 
-	work := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{})
+	work, err := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{})
+	require.NoError(t, err)
 
 	require.Equal(t, tp.Tracer(""), work.tracer)
 }
@@ -90,12 +91,14 @@ func TestWork_WithTextMapPropagator_CanOverrideFactoryPropagator(t *testing.T) {
 
 	wf := NewWorkFactory(FakeClient{}, WithTextMapPropagator(propagator))
 
-	w1 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{})
+	w1, err := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{})
+	require.NoError(t, err)
 	require.NotNil(t, w1.p)
 
-	w2 := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{}, func(s *WorkSettings) {
+	w2, err := wf.Create(ConsumerTopicConfig{}, &timeDelayProcessor{}, func(s *WorkSettings) {
 		s.TextMapPropagator = nil
 	})
+	require.NoError(t, err)
 	require.Nil(t, w2.p)
 }
 
@@ -217,12 +220,13 @@ func TestWork_ShouldCommitMessagesProperly(t *testing.T) {
 	// we need to be in a concurrent environment so that we can simulate work happening simultaneously and finishing in orders
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
-	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(5), WithOnDone(func(ctx context.Context, m *Message, _ error) {
+	work, err := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(5), WithOnDone(func(ctx context.Context, m *Message, _ error) {
 		countMtx.Lock()
 		processCount += 1
 		msgTimeStamp = m.TimeStamp
 		countMtx.Unlock()
 	}))
+	require.NoError(t, err)
 	work.reader = &r
 
 	// act
@@ -350,11 +354,12 @@ func TestWork_CommitManagerIsEmptyAfterAllProcessingCompletes(t *testing.T) {
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
 	gopoolsize := 100
-	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint16(gopoolsize)), WithOnDone(func(_ context.Context, _ *Message, _ error) {
+	work, err := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint(gopoolsize)), WithOnDone(func(_ context.Context, _ *Message, _ error) {
 		countMtx.Lock()
 		processCount.Add(1)
 		countMtx.Unlock()
 	}))
+	require.NoError(t, err)
 	work.reader = &r
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -457,12 +462,13 @@ func TestWork_WithDoneWithContext(t *testing.T) {
 	// different from how the messages are read from the topic.
 	// Additionally, we'll specify a callback function which will update as messages are processed
 	gopoolsize := 100
-	work := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint16(gopoolsize)), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
+	work, err := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint(gopoolsize)), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
 		countMtx.Lock()
 		processCount.Add(1)
 		msgsSeen[derefKey(msg.Key)] = true // Mark this context as seen
 		countMtx.Unlock()
 	}))
+	require.NoError(t, err)
 	work.reader = &r
 
 	ctx := t.Context()
@@ -739,7 +745,8 @@ func Fuzz_AnySpeedupInputAlwaysCreatesABufferedChannel(f *testing.F) {
 	f.Fuzz(func(t *testing.T, speedup uint16) {
 		wf := NewWorkFactory(FakeClient{})
 		p := timeDelayProcessor{}
-		w := wf.Create(ConsumerTopicConfig{}, &p, WithSpeedup(speedup))
+		w, err := wf.Create(ConsumerTopicConfig{}, &p, WithSpeedup(uint(speedup)))
+		require.NoError(t, err)
 		require.Greater(t, cap(w.messageBuffer), 0)
 	})
 }
@@ -826,7 +833,7 @@ func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
 
 		var seenBeforeOverride *DeadLetterSettings
 		wf := NewWorkFactory(fakeClient)
-		work := wf.Create(
+		work, err := wf.Create(
 			ConsumerTopicConfig{
 				ClientID: "c",
 				GroupID:  "g",
@@ -845,6 +852,7 @@ func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
 				}
 			},
 		)
+		require.NoError(t, err)
 
 		require.NotNil(t, seenBeforeOverride)
 		require.Equal(t, "orig-dlt", seenBeforeOverride.Topic.Topic)
@@ -857,7 +865,7 @@ func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
 
 	t.Run("caller option can clear seeded DeadLetter", func(t *testing.T) {
 		wf := NewWorkFactory(FakeClient{})
-		work := wf.Create(
+		work, err := wf.Create(
 			ConsumerTopicConfig{
 				ClientID: "c",
 				GroupID:  "g",
@@ -872,17 +880,53 @@ func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
 				s.DeadLetter = nil
 			},
 		)
+		require.NoError(t, err)
 		require.Empty(t, work.onDones)
+	})
+
+	t.Run("invalid DeadLetter topic returns error from Create", func(t *testing.T) {
+		wf := NewWorkFactory(FakeClient{})
+
+		w, err := wf.Create(
+			ConsumerTopicConfig{
+				ClientID: "c",
+				GroupID:  "g",
+				Topic:    "main-topic",
+				DeadLetterTopicConfig: &ProducerTopicConfig{
+					Topic: "",
+				},
+			},
+			&fakeProcessor{},
+		)
+		require.Nil(t, w)
+		require.ErrorContains(t, err, "missing topic name")
+
+		w, err = wf.Create(
+			ConsumerTopicConfig{
+				GroupID: "g",
+				Topic:   "main-topic",
+			},
+			&fakeProcessor{},
+			func(s *WorkSettings) {
+				s.DeadLetter = &DeadLetterSettings{
+					Topic: ProducerTopicConfig{Topic: "dlt-without-client-id"},
+				}
+			},
+		)
+		require.Nil(t, w)
+		require.ErrorContains(t, err, "ClientID must not be empty")
 	})
 }
 
 func TestWork_WithDisableCircuitBreaker_BoolToggle(t *testing.T) {
 	wf := NewWorkFactory(FakeClient{})
 
-	wDisabled := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true))
+	wDisabled, err := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true))
+	require.NoError(t, err)
 	require.True(t, wDisabled.disableCb)
 
-	wReenabled := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true), WithDisableCircuitBreaker(false))
+	wReenabled, err := wf.Create(ConsumerTopicConfig{}, &fakeProcessor{}, WithDisableCircuitBreaker(true), WithDisableCircuitBreaker(false))
+	require.NoError(t, err)
 	require.False(t, wReenabled.disableCb)
 }
 

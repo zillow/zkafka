@@ -282,7 +282,7 @@ func TestZfmt_MethodValueCallbacks_OverrideMarshalerAndWorkEndToEnd(t *testing.T
 	w, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID:  "w-cb",
 		Topic:     "cb-topic",
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Marshaler: zkafka.FromFormatter(zfmtjson.Formatter{}),
 		Marshal:   protoFmt.Marshal,
 	})
 	require.NoError(t, err)
@@ -297,12 +297,12 @@ func TestZfmt_MethodValueCallbacks_OverrideMarshalerAndWorkEndToEnd(t *testing.T
 
 	var decoded *structpb.Struct
 	wf := zkafka.NewWorkFactory(client)
-	work := wf.CreateWithFunc(
+	work, err := wf.CreateWithFunc(
 		zkafka.ConsumerTopicConfig{
 			ClientID:  "r-cb",
 			GroupID:   "g-cb",
 			Topic:     "cb-topic",
-			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+			Marshaler: zkafka.FromFormatter(zfmtjson.Formatter{}),
 			Unmarshal: protoFmt.Unmarshal,
 		},
 		func(_ context.Context, msg *zkafka.Message) error {
@@ -315,6 +315,7 @@ func TestZfmt_MethodValueCallbacks_OverrideMarshalerAndWorkEndToEnd(t *testing.T
 			return nil
 		},
 	)
+	require.NoError(t, err)
 
 	require.NoError(t, work.Run(workCtx, nil))
 	require.NotNil(t, decoded)

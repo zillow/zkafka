@@ -48,12 +48,13 @@ func TestWork_Run_ReturnsExplicitErrorWhenInvalidConfigIsGivenForReader(t *testi
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
 
 	// missing topic name
-	w := kwf.Create(zkafka.ConsumerTopicConfig{Topic: "", GroupID: uuid.NewString(), ClientID: uuid.NewString()}, &fakeProcessor{},
+	w, err := kwf.Create(zkafka.ConsumerTopicConfig{Topic: "", GroupID: uuid.NewString(), ClientID: uuid.NewString()}, &fakeProcessor{},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 			cancel()
 		}}))
+	require.NoError(t, err)
 
-	err := w.Run(ctx, nil)
+	err = w.Run(ctx, nil)
 	require.ErrorContains(t, err, "invalid config, no topics specified")
 }
 
@@ -75,12 +76,13 @@ func TestWork_Run_FailsWithLogsWhenGotNilReader(t *testing.T) {
 	defer cancel()
 
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
-	w := kwf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: uuid.NewString(), ClientID: uuid.NewString()}, &fakeProcessor{},
+	w, err := kwf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: uuid.NewString(), ClientID: uuid.NewString()}, &fakeProcessor{},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 			cancel()
 		}}))
+	require.NoError(t, err)
 
-	err := w.Run(ctx, nil)
+	err = w.Run(ctx, nil)
 	require.NoError(t, err)
 }
 
@@ -104,12 +106,13 @@ func TestWork_Run_FailsWithLogsForReadError(t *testing.T) {
 	defer cancel()
 
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
-	w := kwf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: uuid.NewString(), ClientID: uuid.NewString()}, &fakeProcessor{},
+	w, err := kwf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: uuid.NewString(), ClientID: uuid.NewString()}, &fakeProcessor{},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 			cancel()
 		}}))
+	require.NoError(t, err)
 
-	err := w.Run(ctx, nil)
+	err = w.Run(ctx, nil)
 	require.NoError(t, err)
 }
 
@@ -130,7 +133,7 @@ func TestWork_Run_CircuitBreakerOpensOnReadError(t *testing.T) {
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
 
 	cnt := atomic.Int64{}
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&fakeProcessor{},
 		func(s *zkafka.WorkSettings) {
@@ -141,6 +144,7 @@ func TestWork_Run_CircuitBreakerOpensOnReadError(t *testing.T) {
 			l.Warnw(ctx, "Fan out callback called")
 			cnt.Add(1)
 		}}))
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -170,7 +174,7 @@ func TestWork_Run_CircuitBreaksOnProcessError(t *testing.T) {
 
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	r := zkafka_mocks.NewMockReader(ctrl)
@@ -186,7 +190,7 @@ func TestWork_Run_CircuitBreaksOnProcessError(t *testing.T) {
 
 	cnt := atomic.Int64{}
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		kproc,
 		func(s *zkafka.WorkSettings) {
@@ -198,6 +202,7 @@ func TestWork_Run_CircuitBreaksOnProcessError(t *testing.T) {
 			cnt.Add(1)
 		}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -227,7 +232,7 @@ func TestWork_Run_DoNotSkipCircuitBreak(t *testing.T) {
 
 	failureMessage := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	r := zkafka_mocks.NewMockReader(ctrl)
@@ -247,7 +252,7 @@ func TestWork_Run_DoNotSkipCircuitBreak(t *testing.T) {
 
 	cnt := atomic.Int64{}
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		kproc,
 		func(s *zkafka.WorkSettings) {
@@ -258,6 +263,7 @@ func TestWork_Run_DoNotSkipCircuitBreak(t *testing.T) {
 			cnt.Add(1)
 		}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -286,7 +292,7 @@ func TestWork_Run_DoSkipCircuitBreak(t *testing.T) {
 
 	failureMessage := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 
@@ -307,7 +313,7 @@ func TestWork_Run_DoSkipCircuitBreak(t *testing.T) {
 
 	cnt := atomic.Int64{}
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&kproc,
 		func(s *zkafka.WorkSettings) {
@@ -318,6 +324,7 @@ func TestWork_Run_DoSkipCircuitBreak(t *testing.T) {
 			cnt.Add(1)
 		}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -348,7 +355,7 @@ func TestWork_Run_CircuitBreaksOnProcessPanicInsideProcessorGoRoutine(t *testing
 
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	r := zkafka_mocks.NewMockReader(ctrl)
@@ -364,7 +371,7 @@ func TestWork_Run_CircuitBreaksOnProcessPanicInsideProcessorGoRoutine(t *testing
 
 	cnt := atomic.Int64{}
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		kproc,
 		func(s *zkafka.WorkSettings) {
@@ -375,6 +382,7 @@ func TestWork_Run_CircuitBreaksOnProcessPanicInsideProcessorGoRoutine(t *testing
 			cnt.Add(1)
 		}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -423,7 +431,7 @@ func TestWork_Run_DisabledCircuitBreakerContinueReadError(t *testing.T) {
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
 
 	cnt := atomic.Int64{}
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: uuid.NewString(), ClientID: uuid.NewString()},
 		&fakeProcessor{},
 		zkafka.WithDisableCircuitBreaker(true),
@@ -431,6 +439,7 @@ func TestWork_Run_DisabledCircuitBreakerContinueReadError(t *testing.T) {
 			cnt.Add(1)
 		}}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -461,7 +470,7 @@ func TestWork_Run_SpedUpIsFaster(t *testing.T) {
 	mockReader.EXPECT().Read(gomock.Any()).DoAndReturn(func(ctx context.Context) (*zkafka.Message, error) {
 		return &zkafka.Message{
 			Key:       new(uuid.NewString()),
-			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+			Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 			TimeStamp: time.Now(),
 		}, nil
 
@@ -485,10 +494,11 @@ func TestWork_Run_SpedUpIsFaster(t *testing.T) {
 	}
 
 	func() {
-		workerSlow := kwf.Create(
+		workerSlow, err := kwf.Create(
 			zkafka.ConsumerTopicConfig{Topic: topicName},
 			&slow,
 		)
+		require.NoError(t, err)
 
 		ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
@@ -499,11 +509,12 @@ func TestWork_Run_SpedUpIsFaster(t *testing.T) {
 	// use te speedup option so more go routines process the read messages.
 	// We'll let it process over the same amount of time (defined by timeout in context)
 	func() {
-		workerSpedUp := kwf.Create(
+		workerSpedUp, err := kwf.Create(
 			zkafka.ConsumerTopicConfig{Topic: topicName},
 			&fast,
 			zkafka.WithSpeedup(10),
 		)
+		require.NoError(t, err)
 
 		ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 		defer cancel()
@@ -545,8 +556,8 @@ func TestKafkaWork_ProcessorReturnsErrorIsLoggedAsWarning(t *testing.T) {
 
 	msg := &zkafka.Message{
 		Key:       new("key"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, "val"),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, "val"),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	mockReader := zkafka_mocks.NewMockReader(ctrl)
@@ -560,12 +571,13 @@ func TestKafkaWork_ProcessorReturnsErrorIsLoggedAsWarning(t *testing.T) {
 	}
 	wf := zkafka.NewWorkFactory(mockClientProvider, zkafka.WithLogger(l))
 	count := atomic.Int64{}
-	work := wf.Create(
+	work, err := wf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: uuid.NewString(), ClientID: uuid.NewString()},
 		&processor,
 		zkafka.WithOnDone(func(ctx context.Context, message *zkafka.Message, err error) {
 			count.Add(1)
 		}))
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -595,8 +607,8 @@ func TestKafkaWork_ProcessorTimeoutCausesContextCancellation(t *testing.T) {
 
 	msg := &zkafka.Message{
 		Key:       new("key"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, "val"),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, "val"),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 
@@ -614,7 +626,7 @@ func TestKafkaWork_ProcessorTimeoutCausesContextCancellation(t *testing.T) {
 		},
 	}
 	count := atomic.Int64{}
-	work := wf.Create(
+	work, err := wf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic:                topicName,
 			ProcessTimeoutMillis: new(1)},
@@ -623,6 +635,7 @@ func TestKafkaWork_ProcessorTimeoutCausesContextCancellation(t *testing.T) {
 			count.Add(1)
 		}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -669,7 +682,7 @@ func TestWork_WithDeadLetterTopic_NoMessagesWrittenToDLTSinceNoErrorsOccurred(t 
 	processor := fakeProcessor{}
 
 	var cnt atomic.Int64
-	w1 := kwf.Create(
+	w1, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic: topicName,
 			DeadLetterTopicConfig: &zkafka.ProducerTopicConfig{
@@ -682,6 +695,7 @@ func TestWork_WithDeadLetterTopic_NoMessagesWrittenToDLTSinceNoErrorsOccurred(t 
 			cnt.Add(1)
 		}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -737,7 +751,7 @@ func TestWork_WithDeadLetterTopic_MessagesWrittenToDLTSinceErrorOccurred(t *test
 		},
 	}
 
-	w1 := kwf.Create(
+	w1, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic: topicName,
 			DeadLetterTopicConfig: &zkafka.ProducerTopicConfig{
@@ -747,6 +761,7 @@ func TestWork_WithDeadLetterTopic_MessagesWrittenToDLTSinceErrorOccurred(t *test
 		},
 		&processor,
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -858,10 +873,11 @@ func TestWork_WithDeadLetterTopic_DLTWriterConfigCanBorrowFromConsumerConfig(t *
 			}
 
 			cfg := tc.inputConfig
-			w1 := kwf.Create(
+			w1, err := kwf.Create(
 				cfg,
 				&processor,
 			)
+			require.NoError(t, err)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -921,7 +937,7 @@ func TestWork_WithDeadLetterTopic_FailedToGetWriterDoesntPauseProcessing(t *test
 	}
 
 	dltTopic1 := "dlt-topic2"
-	w1 := kwf.Create(
+	w1, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic:    topicName,
 			ClientID: uuid.NewString(),
@@ -934,6 +950,7 @@ func TestWork_WithDeadLetterTopic_FailedToGetWriterDoesntPauseProcessing(t *test
 		&processor,
 		zkafka.WithDisableCircuitBreaker(true),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -984,7 +1001,7 @@ func TestWork_WithDeadLetterTopic_FailedToWriteToDLTDoesntPauseProcessing(t *tes
 	}
 
 	dltTopic1 := "dlt-topic2"
-	w1 := kwf.Create(
+	w1, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic:    topicName,
 			ClientID: uuid.NewString(),
@@ -997,6 +1014,7 @@ func TestWork_WithDeadLetterTopic_FailedToWriteToDLTDoesntPauseProcessing(t *tes
 		&processor,
 		zkafka.WithDisableCircuitBreaker(true),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1051,7 +1069,7 @@ func TestWork_DisableDLTWrite(t *testing.T) {
 		},
 	}
 
-	w1 := kwf.Create(
+	w1, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic: topicName,
 			DeadLetterTopicConfig: &zkafka.ProducerTopicConfig{
@@ -1061,6 +1079,7 @@ func TestWork_DisableDLTWrite(t *testing.T) {
 		},
 		&processor,
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1116,11 +1135,12 @@ func TestWork_Run_OnDoneCallbackCalledOnProcessorError(t *testing.T) {
 		errCount.Add(1)
 	}
 
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		p,
 		zkafka.WithOnDone(errorCallback),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1175,11 +1195,12 @@ func TestWork_Run_WritesMetrics(t *testing.T) {
 		},
 	}
 
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p,
 		zkafka.WithOnDone(func(ctx context.Context, _ *zkafka.Message, e error) { onDoneCount.Add(1) }),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1205,7 +1226,7 @@ func TestWork_LifecycleHooksCalledForEachItem_Reader(t *testing.T) {
 	l := zkafka.NoopLogger{}
 
 	numMsgs := 5
-	msgs := getFakeMessages(topicName, numMsgs, struct{ name string }{name: "arish"}, zkafka.JSONFormatter{})
+	msgs := getFakeMessages(topicName, numMsgs, struct{ Name string }{Name: "arish"}, jsonFormatter{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1228,11 +1249,12 @@ func TestWork_LifecycleHooksCalledForEachItem_Reader(t *testing.T) {
 	p := fakeProcessor{}
 
 	var numProcessedItems int32
-	w := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
+	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p,
 		zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
 			atomic.AddInt32(&numProcessedItems, 1)
 		}))
+	require.NoError(t, err)
 
 	grp := errgroup.Group{}
 	grp.Go(func() error {
@@ -1270,7 +1292,7 @@ func TestWork_LifecycleHooksPostReadCanUpdateContext(t *testing.T) {
 	l := zkafka.NoopLogger{}
 
 	numMsgs := 1
-	msgs := getFakeMessages(topicName, numMsgs, "lydia", zkafka.JSONFormatter{})
+	msgs := getFakeMessages(topicName, numMsgs, "lydia", jsonFormatter{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1298,11 +1320,12 @@ func TestWork_LifecycleHooksPostReadCanUpdateContext(t *testing.T) {
 	}
 
 	var numProcessedItems int32
-	w := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
+	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p,
 		zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
 			atomic.AddInt32(&numProcessedItems, 1)
 		}))
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1329,7 +1352,7 @@ func TestWork_LifecycleHooksPostReadErrorDoesntHaltProcessing(t *testing.T) {
 	l := zkafka.NoopLogger{}
 
 	numMsgs := 1
-	msgs := getFakeMessages(topicName, numMsgs, "lydia", zkafka.JSONFormatter{})
+	msgs := getFakeMessages(topicName, numMsgs, "lydia", jsonFormatter{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1355,11 +1378,12 @@ func TestWork_LifecycleHooksPostReadErrorDoesntHaltProcessing(t *testing.T) {
 	}
 
 	var numProcessedItems int32
-	w := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
+	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p,
 		zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
 			atomic.AddInt32(&numProcessedItems, 1)
 		}))
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1384,7 +1408,7 @@ func TestWork_LifecycleHooksCalledForEachItem(t *testing.T) {
 
 	l := zkafka.NoopLogger{}
 	numMsgs := 5
-	msgs := getFakeMessages(topicName, numMsgs, struct{ name string }{name: "arish"}, zkafka.JSONFormatter{})
+	msgs := getFakeMessages(topicName, numMsgs, struct{ Name string }{Name: "arish"}, jsonFormatter{})
 	r := zkafka_mocks.NewMockReader(ctrl)
 
 	gomock.InOrder(
@@ -1408,10 +1432,11 @@ func TestWork_LifecycleHooksCalledForEachItem(t *testing.T) {
 	p := fakeProcessor{}
 
 	var numProcessedItems int32
-	w := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
+	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p, zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
 			atomic.AddInt32(&numProcessedItems, 1)
 		}))
+	require.NoError(t, err)
 
 	grp := errgroup.Group{}
 	grp.Go(func() error {
@@ -1484,7 +1509,7 @@ func getRandomMessage() *zkafka.Message {
 	return &zkafka.Message{
 		Key:       new(fmt.Sprintf("%d", rand.Intn(5))),
 		DoneFunc:  func(ctx context.Context) {},
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 }
@@ -1498,8 +1523,8 @@ func TestWork_CircuitBreaker_WithoutBusyLoopBreaker_DoesNotWaitsForCircuitToOpen
 
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, struct{ name string }{name: "arish"}),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, struct{ Name string }{Name: "arish"}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	r := zkafka_mocks.NewMockReader(ctrl)
@@ -1513,7 +1538,7 @@ func TestWork_CircuitBreaker_WithoutBusyLoopBreaker_DoesNotWaitsForCircuitToOpen
 
 	fanOutCount := atomic.Int64{}
 	processorCount := atomic.Int64{}
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&fakeProcessor{
 			process: func(ctx context.Context, message *zkafka.Message) error {
@@ -1530,6 +1555,7 @@ func TestWork_CircuitBreaker_WithoutBusyLoopBreaker_DoesNotWaitsForCircuitToOpen
 			fanOutCount.Add(1)
 		}}),
 	)
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -1560,8 +1586,8 @@ func TestWork_CircuitBreaker_WaitsForCircuitToOpen(t *testing.T) {
 
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, struct{ name string }{name: "arish"}),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, struct{ Name string }{Name: "arish"}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 
@@ -1575,7 +1601,7 @@ func TestWork_CircuitBreaker_WaitsForCircuitToOpen(t *testing.T) {
 
 	processCount := atomic.Int64{}
 	circuitBreakDuration := 10 * time.Millisecond
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&fakeProcessor{
 			process: func(ctx context.Context, message *zkafka.Message) error {
@@ -1588,6 +1614,7 @@ func TestWork_CircuitBreaker_WaitsForCircuitToOpen(t *testing.T) {
 			s.CircuitBreakFor = circuitBreakDuration
 		},
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -1624,8 +1651,8 @@ func TestWork_DontDeadlockWhenCircuitBreakerIsInHalfOpen(t *testing.T) {
 	qr := zkafka_mocks.NewMockReader(ctrl)
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, struct{ name string }{name: "stewy"}),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, struct{ Name string }{Name: "stewy"}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	gomock.InOrder(
@@ -1645,7 +1672,7 @@ func TestWork_DontDeadlockWhenCircuitBreakerIsInHalfOpen(t *testing.T) {
 	}
 
 	fanOutCount := atomic.Int64{}
-	w := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName},
+	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName},
 		&p,
 		func(s *zkafka.WorkSettings) {
 			// go into half state almost immediately after processing the message.
@@ -1658,6 +1685,7 @@ func TestWork_DontDeadlockWhenCircuitBreakerIsInHalfOpen(t *testing.T) {
 			fanOutCount.Add(1)
 		}}),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1713,7 +1741,7 @@ func Test_Bugfix_WorkPoolCanBeRestartedAfterShutdown(t *testing.T) {
 
 	processor := fakeProcessor{}
 
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic: topicName,
 			DeadLetterTopicConfig: &zkafka.ProducerTopicConfig{
@@ -1723,6 +1751,7 @@ func Test_Bugfix_WorkPoolCanBeRestartedAfterShutdown(t *testing.T) {
 		},
 		&processor,
 	)
+	require.NoError(t, err)
 
 	t.Log("Starting first work.Run")
 	ctx, cancel := context.WithCancel(ctx)
@@ -1812,7 +1841,7 @@ func Test_MsgOrderingIsMaintainedPerKeyWithAnyNumberOfVirtualPartitions(t *testi
 		},
 	}
 
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{
 			Topic: topicName,
 			DeadLetterTopicConfig: &zkafka.ProducerTopicConfig{
@@ -1823,6 +1852,7 @@ func Test_MsgOrderingIsMaintainedPerKeyWithAnyNumberOfVirtualPartitions(t *testi
 		&processor,
 		zkafka.WithSpeedup(10),
 	)
+	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1879,8 +1909,8 @@ func TestWork_LifecycleHookReaderPanicIsHandledAndMessagingProceeds(t *testing.T
 		sentMsg := false
 		msg := &zkafka.Message{
 			Key:       new("1"),
-			Value:     encodeValue(zkafka.JSONFormatter{}, struct{ name string }{name: "arish"}),
-			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+			Value:     encodeValue(jsonFormatter{}, struct{ Name string }{Name: "arish"}),
+			Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 			TimeStamp: time.Now(),
 		}
 
@@ -1909,15 +1939,16 @@ func TestWork_LifecycleHookReaderPanicIsHandledAndMessagingProceeds(t *testing.T
 			ClientID:  "test-config",
 			GroupID:   "group",
 			Topic:     "topic",
-			Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+			Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		}
-		w := wf.Create(topicConfig, &p,
+		w, err := wf.Create(topicConfig, &p,
 			zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
 				m.Lock()
 				processedMsgs = append(processedMsgs, msg)
 				m.Unlock()
 			}),
 		)
+		require.NoError(t, err)
 
 		grp := errgroup.Group{}
 		grp.Go(func() error {
@@ -1960,8 +1991,8 @@ func TestWork_ShutdownCausesRunExit(t *testing.T) {
 
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, struct{ name string }{name: "arish"}),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, struct{ Name string }{Name: "arish"}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 
@@ -1975,13 +2006,14 @@ func TestWork_ShutdownCausesRunExit(t *testing.T) {
 	kwf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l))
 
 	fanOutCount := atomic.Int64{}
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&fakeProcessor{},
 		zkafka.WithLifecycleHooks(zkafka.LifecycleHooks{PostFanout: func(ctx context.Context) {
 			fanOutCount.Add(1)
 		}}),
 	)
+	require.NoError(t, err)
 
 	settings := &workSettings{
 		shutdownSig: make(chan struct{}, 1),
@@ -2012,8 +2044,8 @@ func BenchmarkWork_Run_CircuitBreaker_BusyLoopBreaker(b *testing.B) {
 
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, struct{ name string }{name: "arish"}),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, struct{ Name string }{Name: "arish"}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	r := zkafka_mocks.NewMockReader(ctrl)
@@ -2024,7 +2056,7 @@ func BenchmarkWork_Run_CircuitBreaker_BusyLoopBreaker(b *testing.B) {
 
 	kwf := zkafka.NewWorkFactory(kcp)
 
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&fakeProcessor{
 			process: func(ctx context.Context, message *zkafka.Message) error {
@@ -2037,6 +2069,7 @@ func BenchmarkWork_Run_CircuitBreaker_BusyLoopBreaker(b *testing.B) {
 			s.CircuitBreakFor = 30 * time.Millisecond
 		},
 	)
+	require.NoError(b, err)
 
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
@@ -2059,8 +2092,8 @@ func BenchmarkWork_Run_CircuitBreaker_DisableBusyLoopBreaker(b *testing.B) {
 
 	msg := &zkafka.Message{
 		Key:       new("1"),
-		Value:     encodeValue(zkafka.JSONFormatter{}, struct{ name string }{name: "arish"}),
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		Value:     encodeValue(jsonFormatter{}, struct{ Name string }{Name: "arish"}),
+		Marshaler: zkafka.FromFormatter(jsonFormatter{}),
 		TimeStamp: time.Now(),
 	}
 	r := zkafka_mocks.NewMockReader(ctrl)
@@ -2071,7 +2104,7 @@ func BenchmarkWork_Run_CircuitBreaker_DisableBusyLoopBreaker(b *testing.B) {
 
 	kwf := zkafka.NewWorkFactory(kcp)
 
-	w := kwf.Create(
+	w, err := kwf.Create(
 		zkafka.ConsumerTopicConfig{Topic: topicName},
 		&fakeProcessor{
 			process: func(ctx context.Context, message *zkafka.Message) error {
@@ -2085,6 +2118,7 @@ func BenchmarkWork_Run_CircuitBreaker_DisableBusyLoopBreaker(b *testing.B) {
 		},
 		zkafka.WithDisableCircuitBreaker(true),
 	)
+	require.NoError(b, err)
 
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()

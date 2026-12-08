@@ -28,8 +28,8 @@ type LifecyclePreProcessingMeta struct {
 	VirtualPartitionIndex int
 	// Time since the message was sent to the topic
 	TopicLag time.Duration
-	// Message containing being processed
-	Message *Message
+	// Message being processed
+	Msg *Message
 }
 
 type LifecyclePostProcessingMeta struct {

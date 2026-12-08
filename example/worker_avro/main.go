@@ -77,7 +77,10 @@ func main() {
 	wf := zkafka.NewWorkFactory(client)
 	// Register a processor which is executed per message.
 	// Speedup is used to create multiple processor goroutines. Order is still maintained with this setup by way of `virtual partitions`
-	work := wf.CreateWithFunc(topicConfig, Process, zkafka.WithSpeedup(1))
+	work, err := wf.CreateWithFunc(topicConfig, Process, zkafka.WithSpeedup(1))
+	if err != nil {
+		log.Panic(err)
+	}
 	if err := work.Run(ctx, shutdown); err != nil {
 		log.Panic(err)
 	}

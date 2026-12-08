@@ -1,6 +1,10 @@
 package zkafka
 
-import "encoding/json"
+import (
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+)
 
 // MarshalRequest is the input to Marshaler.Marshal.
 type MarshalRequest struct {
@@ -35,7 +39,7 @@ type Marshaler interface {
 // zfmtavro, zfmtbytes) satisfies it, as does any type with these two methods.
 type Formatter interface {
 	Marshal(v any) ([]byte, error)
-	Unmarshal(b []byte, v any) error
+	Unmarshal(data []byte, v any) error
 }
 
 // FromFormatter adapts f to a Marshaler that ignores the topic. It returns nil when f is nil.
@@ -58,29 +62,39 @@ func (m formatterMarshaler) Unmarshal(req UnmarshalRequest) error {
 	return m.formatter.Unmarshal(req.Data, req.Target)
 }
 
-// JSONFormatter is a Formatter backed by encoding/json. FromFormatter(JSONFormatter{}) is the marshaler readers
-// and writers use when their topic config doesn't set one.
-type JSONFormatter struct{}
+// jsonFormatter encodes and decodes messages with encoding/json/v2. FromFormatter(jsonFormatter{})
+// is the marshaler readers, writers, and Message.Decode use when none is set.
+//
+// It starts from encoding/json.DefaultOptionsV1() to preserve encoding/json (v1) wire behavior
+// (including numeric nanosecond time.Duration, legacy omitempty semantics, [N]byte as JSON arrays,
+// HTML escaping, nil slices and maps as null, sorted map keys, and case-insensitive field matching
+// without ignoring '_' or '-'), while keeping v2's stricter checks on so invalid UTF-8 and duplicate
+// object names are errors rather than being repaired or overwritten.
+type jsonFormatter struct{}
 
-// Marshal encodes v as JSON.
-func (JSONFormatter) Marshal(v any) ([]byte, error) {
-	return json.Marshal(v)
+var jsonOptions = json.JoinOptions(
+	jsonv1.DefaultOptionsV1(),
+	jsontext.AllowInvalidUTF8(false),
+	jsontext.AllowDuplicateNames(false),
+)
+
+func (jsonFormatter) Marshal(v any) ([]byte, error) {
+	return json.Marshal(v, jsonOptions)
 }
 
-// Unmarshal decodes JSON b into v.
-func (JSONFormatter) Unmarshal(b []byte, v any) error {
-	return json.Unmarshal(b, v)
+func (jsonFormatter) Unmarshal(data []byte, v any) error {
+	return json.Unmarshal(data, v, jsonOptions)
 }
 
 var (
 	_ Marshaler = formatterMarshaler{}
 	_ Marshaler = callbackMarshaler{}
-	_ Formatter = JSONFormatter{}
+	_ Formatter = jsonFormatter{}
 )
 
 // defaultMarshaler is the marshaler used when a topic config or message has none.
 func defaultMarshaler() Marshaler {
-	return FromFormatter(JSONFormatter{})
+	return FromFormatter(jsonFormatter{})
 }
 
 // resolveMarshaler returns the effective Marshaler for a reader or writer.

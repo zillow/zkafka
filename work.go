@@ -63,7 +63,7 @@ type Work struct {
 	// It defines the worker pool size.
 	// default is 1.
 	// Use WithSpeedup to control this option.
-	poolSize *uint16
+	poolSize *uint
 
 	messageBuffer chan struct{}
 
@@ -78,7 +78,7 @@ type Work struct {
 
 	// Number of consecutive failures allowed before opening the circuit.
 	// Set via WorkSettings.CircuitBreakAfter.
-	cbAfter *uint32
+	cbAfter *uint
 
 	// Duration for which a circuit is open. Set via WorkSettings.CircuitBreakFor.
 	cbFor *time.Duration
@@ -173,7 +173,7 @@ func (w *Work) execProcessors(ctx context.Context, shutdown <-chan struct{}) {
 func (w *Work) initiateProcessors(_ context.Context) {
 	poolSize := w.getPoolSize()
 	w.virtualPartitions = make([]chan workUnit, poolSize)
-	for i := range int(poolSize) {
+	for i := range poolSize {
 		w.virtualPartitions[i] = make(chan workUnit, poolSize)
 	}
 }
@@ -482,7 +482,7 @@ func (w *Work) lifecyclePreProcessing(ctx context.Context, msg *Message, partiti
 			GroupID:               w.topicConfig.GroupID,
 			VirtualPartitionIndex: partitionIndex,
 			TopicLag:              time.Since(msg.TimeStamp),
-			Message:               msg,
+			Msg:                   msg,
 		}
 
 		var err error
@@ -552,8 +552,8 @@ func (w *Work) processTimeoutDuration() time.Duration {
 	return time.Duration(*w.topicConfig.ProcessTimeoutMillis) * time.Millisecond
 }
 
-func (w *Work) getPoolSize() uint16 {
-	if w.poolSize == nil || *w.poolSize <= 0 {
+func (w *Work) getPoolSize() uint {
+	if w.poolSize == nil || *w.poolSize == 0 {
 		return 1
 	}
 	return *w.poolSize
@@ -666,12 +666,12 @@ func NewWorkFactory(
 
 // CreateWithFunc creates a new Work instance, but allows for the processor to be specified as a callback function
 // instead of an interface
-func (f WorkFactory) CreateWithFunc(topicConfig ConsumerTopicConfig, p func(_ context.Context, msg *Message) error, options ...WorkOption) *Work {
+func (f WorkFactory) CreateWithFunc(topicConfig ConsumerTopicConfig, p func(_ context.Context, msg *Message) error, options ...WorkOption) (*Work, error) {
 	return f.Create(topicConfig, processorAdapter{p: p}, options...)
 }
 
 // Create creates a new Work instance.
-func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor, options ...WorkOption) *Work {
+func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor, options ...WorkOption) (*Work, error) {
 	s := WorkSettings{
 		LifecycleHooks:    f.lifecycle,
 		TextMapPropagator: f.p,
@@ -715,7 +715,21 @@ func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor
 		}
 	}
 	if s.DeadLetter != nil {
-		work.onDones = append(work.onDones, newDLTOnDone(work, *s.DeadLetter))
+		dltCfg := s.DeadLetter.Topic
+		if dltCfg.ClientID == "" {
+			dltCfg.ClientID = topicConfig.ClientID
+		}
+		if dltCfg.SaslUsername == nil || *dltCfg.SaslUsername == "" {
+			dltCfg.SaslUsername = topicConfig.SaslUsername
+		}
+		if dltCfg.SaslPassword == nil || *dltCfg.SaslPassword == "" {
+			dltCfg.SaslPassword = topicConfig.SaslPassword
+		}
+		validateCfg := dltCfg
+		if err := getDefaultProducerTopicConfig(&validateCfg); err != nil {
+			return nil, fmt.Errorf("invalid dead letter topic config: %w", err)
+		}
+		work.onDones = append(work.onDones, newDLTOnDone(work, DeadLetterSettings{Topic: dltCfg}))
 	}
 
 	poolSize := work.getPoolSize()
@@ -731,7 +745,7 @@ func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor
 			cbSetting.Timeout = *work.cbFor
 		}
 		if work.cbAfter != nil && *work.cbAfter > 0 {
-			cbSetting.ReadyToTrip = func(c gobreaker.Counts) bool { return c.ConsecutiveFailures >= *work.cbAfter }
+			cbSetting.ReadyToTrip = func(c gobreaker.Counts) bool { return uint(c.ConsecutiveFailures) >= *work.cbAfter }
 		}
 		b := cbSetting.Timeout
 		if b == 0 {
@@ -756,7 +770,7 @@ func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor
 	}
 	work.cb = gobreaker.NewTwoStepCircuitBreaker[any](cbSetting)
 
-	return work
+	return work, nil
 }
 
 type busyLoopBreaker struct {

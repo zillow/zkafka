@@ -586,7 +586,7 @@ func BenchmarkWork_LargeAvroDecode(b *testing.B) {
 	defer cancel()
 
 	var processed atomic.Int64
-	work := wf.CreateWithFunc(
+	work, err := wf.CreateWithFunc(
 		zkafka.ConsumerTopicConfig{
 			Topic:     "property-changes",
 			Marshaler: marshaler,
@@ -603,10 +603,11 @@ func BenchmarkWork_LargeAvroDecode(b *testing.B) {
 		},
 		zkafka.WithDisableCircuitBreaker(true),
 	)
+	require.NoError(b, err)
 
 	b.ReportAllocs()
 	b.ResetTimer()
-	err := work.Run(ctx, nil)
+	err = work.Run(ctx, nil)
 	b.StopTimer()
 	require.NoError(b, err)
 	require.Equal(b, int64(b.N), processed.Load())

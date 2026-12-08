@@ -198,7 +198,7 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:             FromFormatter(JSONFormatter{}),
+					Marshaler:             FromFormatter(jsonFormatter{}),
 					ReadTimeoutMillis:     new(1000),
 					ProcessTimeoutMillis:  new(60000),
 					SessionTimeoutMillis:  new(61000),
@@ -231,7 +231,7 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:             FromFormatter(JSONFormatter{}),
+					Marshaler:             FromFormatter(jsonFormatter{}),
 					ReadTimeoutMillis:     new(10000),
 					ProcessTimeoutMillis:  new(10000),
 					SessionTimeoutMillis:  new(20000),
@@ -360,7 +360,7 @@ func TestClient_Writer(t *testing.T) {
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:    FromFormatter(JSONFormatter{}),
+					Marshaler:    FromFormatter(jsonFormatter{}),
 					NagleDisable: new(true),
 					LingerMillis: 0,
 				},
@@ -390,7 +390,7 @@ func TestClient_Writer(t *testing.T) {
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Marshaler:    FromFormatter(JSONFormatter{}),
+					Marshaler:    FromFormatter(jsonFormatter{}),
 					NagleDisable: new(false),
 					LingerMillis: 1,
 				},
@@ -1187,7 +1187,7 @@ func TestClient_ReaderWriter_PerDirectionCallbacksAndSettingsOverrides(t *testin
 	w1, err := c.Writer(t.Context(), ProducerTopicConfig{
 		ClientID:  "w1",
 		Topic:     "cb-topic",
-		Marshaler: FromFormatter(JSONFormatter{}),
+		Marshaler: FromFormatter(jsonFormatter{}),
 		Marshal: func(v any) ([]byte, error) {
 			return []byte("cb:" + v.(string)), nil
 		},
@@ -1201,7 +1201,7 @@ func TestClient_ReaderWriter_PerDirectionCallbacksAndSettingsOverrides(t *testin
 		ClientID:  "r1",
 		GroupID:   "g1",
 		Topic:     "cb-topic",
-		Marshaler: FromFormatter(JSONFormatter{}),
+		Marshaler: FromFormatter(jsonFormatter{}),
 		Unmarshal: func(data []byte, v any) error {
 			*(v.(*string)) = "decoded:" + string(data)
 			return nil

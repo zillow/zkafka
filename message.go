@@ -24,7 +24,7 @@ type Message struct {
 	TimeStamp time.Time
 	// Value is the kafka message value.
 	Value []byte
-	// Marshaler decodes Value in Decode. Nil means JSON, FromFormatter(JSONFormatter{}).
+	// Marshaler decodes Value in Decode. Nil means JSON (encoding/json/v2).
 	Marshaler Marshaler
 	// DoneFunc is called once, by the first call to Done or DoneWithContext, to mark the message processed.
 	// Readers set it to commit the message's offset. Nil means Done does nothing.

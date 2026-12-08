@@ -16,9 +16,9 @@ type DeadLetterSettings struct {
 // WorkSettings holds the configuration applied when creating a Work instance.
 type WorkSettings struct {
 	// Speedup increases the concurrencyFactor (virtual partition pool size) for a worker.
-	Speedup uint16
+	Speedup uint
 	// CircuitBreakAfter is the number of consecutive failures before opening the circuit.
-	CircuitBreakAfter uint32
+	CircuitBreakAfter uint
 	// CircuitBreakFor is the duration for which to keep the circuit open once broken.
 	CircuitBreakFor time.Duration
 	// DisableCircuitBreaker disables the circuit breaker so that it never breaks.
@@ -43,7 +43,7 @@ type WorkOption func(*WorkSettings)
 // WithSpeedup increases the concurrencyFactor for a worker.
 // concurrencyFactor is how many go routines can be running in parallel.
 // NOTE: it's strongly recommended to add more worker instances rather than using this option to speed up each worker.
-func WithSpeedup(times uint16) WorkOption {
+func WithSpeedup(times uint) WorkOption {
 	return func(s *WorkSettings) {
 		if times > 0 {
 			s.Speedup = times

@@ -48,9 +48,8 @@ func TestWriter_Write_LifecycleHooksCalled(t *testing.T) {
 	defer func() { _ = client.Close() }()
 
 	writer, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
-		ClientID:  "writer",
-		Topic:     "topic",
-		Marshaler: zkafka.FromFormatter(zkafka.JSONFormatter{}),
+		ClientID: "writer",
+		Topic:    "topic",
 	})
 	require.NoError(t, err)
 

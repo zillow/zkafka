@@ -151,11 +151,12 @@ func Test_SchemaNotRegistered_ResultsInWorkerDecodeError(t *testing.T) {
 	}
 	var gotErr error
 	wf := zkafka.NewWorkFactory(client)
-	w := wf.CreateWithFunc(consumerTopicConfig, func(_ context.Context, msg *zkafka.Message) error {
+	w, err := wf.CreateWithFunc(consumerTopicConfig, func(_ context.Context, msg *zkafka.Message) error {
 		defer cancel()
 		gotErr = msg.Decode(&avro1.Event{})
 		return gotErr
 	})
+	require.NoError(t, err)
 
 	t.Log("Begin reading messages")
 	err = w.Run(ctx, nil)

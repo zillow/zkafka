@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set -euo pipefail
 set -x
 
 # Protobuf schema registry schema evolution tests register the same message type
@@ -26,11 +27,6 @@ source_out=$topdir/source.out
 testfmt_out=$topdir/testfmt.out
 
 cover_out=$topdir/cover.out
-
-function quit() {
-  echo "Error in coverage.sh. Stopping processing";
-  exit;
-}
 
 go test --tags=evolution_test -c -coverpkg=$pck1 -covermode=atomic -o "$root_res" $pck1
 go tool test2json -t "$root_res" -test.v -test.coverprofile "$root_out"

@@ -14,31 +14,37 @@ options become settings structs with unused helpers removed, and the root module
 ### Marshalers and per-direction callbacks
 
 1. Removed the dependency on `github.com/zillow/zfmt`. The `zkafka` module imports no serialization library beyond
-   `encoding/json`, so a service that only sends JSON no longer links protobuf, avro or the schema registry serdes.
+   `encoding/json/v2`, so a service that only sends JSON no longer links protobuf, avro or the schema registry serdes.
    `zkafka` + `zfmt` integration tests live in their own `testfmt` module with coverage stitched into `cover.out`.
 2. New `Marshaler` interface: `Marshal(MarshalRequest) ([]byte, error)` and `Unmarshal(UnmarshalRequest) error`. The
    request structs carry the topic and have exported fields (`Topic`, `Value`, `Data`, `Target`), so marshalers can be
    implemented, called and mocked outside zkafka.
 3. New `Formatter` interface for topic-agnostic formatters (`Marshal(v any) ([]byte, error)`,
-   `Unmarshal(b []byte, v any) error`) and `FromFormatter(f)` to adapt one to a `Marshaler`, matching `zsqs`. Every
-   zfmt formatter module (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`, `v1.0.0-alpha.1` and later) satisfies
-   `Formatter`. The method is spelled `Marshal`: v2's `zfmt.Formatter` used `Marshall`, so custom formatters must
-   rename it, and zfmt 1.x formatters do not satisfy `Formatter`.
+   `Unmarshal(data []byte, v any) error`), matching `zsqs`'s `Formatter`, along with `FromFormatter(f)` to adapt a
+   `Formatter` to a `Marshaler`. Every zfmt formatter module (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`,
+   `v1.0.0-alpha.1` and later) satisfies `Formatter`. The method is spelled `Marshal`: the legacy root
+   `github.com/zillow/zfmt` v1.x module used `Marshall`, so custom formatters must rename it and legacy root `zfmt` v1.x
+   formatters do not satisfy `Formatter`.
 4. Per-direction callbacks override `Marshaler` when set:
    - `ConsumerTopicConfig.Unmarshal func(data []byte, v any) error` (and `ReaderSettings.Unmarshal`)
    - `ProducerTopicConfig.Marshal func(v any) ([]byte, error)` (and `WriterSettings.Marshal`)
    Precedence is `callback > Marshaler > JSON`. Method values from zfmt formatters (e.g. `Unmarshal: f.Unmarshal`)
    satisfy the callbacks directly.
-5. `JSONFormatter` (`encoding/json`) is the default `Formatter`. A nil marshaler (and nil callback) means
-   `FromFormatter(JSONFormatter{})`, the same wire format as before.
-6. The v2 `GetFormatter()` / `GetSchemaID()` accessors and `CustomFmt`, `AvroSchemaRegistry`,
-   `ProtoSchemaRegistry` and `JSONSchemaRegistry` constants are removed. Both topic configs gain `Marshaler Marshaler`
-   plus their per-direction callback. Deprecated placeholder fields (`Formatter string`, `SchemaRegistry any`,
-   `SchemaID int`) remain on `ConsumerTopicConfig` and `ProducerTopicConfig` solely so un-updated v2 JSON/YAML configs
-   fail loudly with a permanent error in `Client.Reader()` / `Client.Writer()` instead of silently falling back to JSON.
+5. An unexported `encoding/json/v2` formatter is the default when `Marshaler` and callbacks are nil, starting from
+   `encoding/json.DefaultOptionsV1()` for full `encoding/json` (v1) wire compatibility (numeric nanosecond
+   `time.Duration`, legacy `omitempty` semantics, `[N]byte` as JSON arrays, HTML escaping, nil slices/maps as `null`,
+   deterministic key ordering, and case-insensitive field matching) while keeping v2's strict UTF-8 and
+   duplicate-name checks. Use `zfmtjson.Formatter{}` if you need an explicit JSON `Formatter` value.
+6. The v2 `Formatter`, `SchemaRegistry`, and `SchemaID` fields, `GetFormatter()` / `GetSchemaID()` accessors, and
+   `CustomFmt`, `AvroSchemaRegistry`, `ProtoSchemaRegistry`, and `JSONSchemaRegistry` constants are removed. Both topic
+   configs gain `Marshaler Marshaler` (deliberately named `Marshaler` rather than `Formatter` so stale v2 Go struct
+   literals fail to compile and JSON strings in a `Marshaler` key fail to unmarshal) plus their per-direction callback.
 7. Topic configs are no longer plain data: the format and the schema registry URL can't be decoded from YAML or
    environment variables any more. Choose the marshaler in code, from your own config values if they vary by
-   environment, and remove legacy `Formatter` / `SchemaRegistry` / `SchemaID` keys from config files.
+   environment, and remove legacy `Formatter` / `SchemaRegistry` / `SchemaID` keys from config files. Note: because Go's
+   `encoding/json` ignores unknown object fields by default, leaving those v2 keys in a JSON/YAML config file will
+   silently fall back to JSON unless you remove them or decode configs with strict unknown-field rejection (for example
+   `DisallowUnknownFields` or `json.RejectUnknownMembers(true)`).
 8. `RFormatterOption` / `WFormatterOption` are removed. Override the marshaler or callback per reader/writer via
    `ReaderOption` (`func(*ReaderSettings)`) or `WriterOption` (`func(*WriterSettings)`).
 
@@ -60,14 +66,15 @@ options become settings structs with unused helpers removed, and the root module
 ### Options and settings structs
 
 1. All option types are now `func(*<Scope>Settings)` over exported settings structs:
-   - `ClientSettings` + `type Option func(*ClientSettings)`
+   - `ClientSettings` + `type ClientOption func(*ClientSettings)` (renamed from `Option`)
    - `ReaderSettings` + `type ReaderOption func(*ReaderSettings)`
    - `WriterSettings` + `type WriterOption func(*WriterSettings)`
    - `WriteSettings` + `type WriteOption func(*WriteSettings)` + `NewWriteSettings(opts ...WriteOption)`
    - `WorkFactorySettings` + `type WorkFactoryOption func(*WorkFactorySettings)`
-   - `WorkSettings` (with `DeadLetter *DeadLetterSettings`) + `type WorkOption func(*WorkSettings)`
-2. `ConsumerTopicConfig.DeadLetterTopicConfig` stays as-is; `WorkFactory.Create` now seeds `WorkSettings.DeadLetter`
-   from it **before** running caller `WorkOption`s so options can inspect, extend, or clear it.
+   - `WorkSettings` (with `DeadLetter *DeadLetterSettings`, `Speedup uint`, `CircuitBreakAfter uint`) + `type WorkOption func(*WorkSettings)`
+2. `WorkFactory.Create` and `WorkFactory.CreateWithFunc` now return `(*Work, error)`. `ConsumerTopicConfig.DeadLetterTopicConfig`
+   stays as-is; `WorkFactory.Create` seeds `WorkSettings.DeadLetter` from it **before** running caller `WorkOption`s so
+   options can inspect, extend, or clear it, and validates the final dead-letter topic config before returning.
 3. Dropped deprecated and unused/comproot-only helpers (still settable via the corresponding settings struct):
    - `CircuitBreakAfter`, `CircuitBreakFor`
    - `DisableCircuitBreaker()`, `DisableBusyLoopBreaker()`, `WithDisableBusyLoopBreaker`
@@ -77,7 +84,8 @@ options become settings structs with unused helpers removed, and the root module
    - `LoggerOption` → `WithClientLogger`
    - `WithClientTracerProviderOption` → `WithClientTracerProvider`
    - `KafkaGroupPrefixOption` → `WithKafkaGroupPrefix`
-   - `Speedup` → `WithSpeedup`
+   - `Speedup` → `WithSpeedup` (takes `uint`, was `uint16`)
+5. Renamed `LifecyclePreProcessingMeta.Message` → `Msg` to match `LifecyclePostProcessingMeta.Msg`.
 
 ### Messages and writes
 
@@ -100,7 +108,7 @@ options become settings structs with unused helpers removed, and the root module
    `otel.scope.name` need updating. The instrumentation version, previously hard-coded as `v1.0.0`, is no longer set.
 2. The circuit breaker uses `github.com/sony/gobreaker/v2`. Behavior is unchanged, including `DisableCircuitBreak`
    counting as a success.
-3. Dependencies are on their latest releases, including confluent-kafka-go v2.16.1 and otel v1.47.0.
+3. Dependencies are on their latest releases, including confluent-kafka-go v2.16.1 and otel v1.48.0.
 4. The integration tests are their own module (`github.com/zillow/zkafka/v3/test`), so their generated heetch/avro and
    protobuf fixtures no longer enter importers' module graphs.
 5. The examples are their own module (`github.com/zillow/zkafka/v3/example`) and show zfmt formatters chosen at the call
@@ -124,7 +132,7 @@ cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
 
 | v2 | v3 | Package |
 |---|---|---|
-| `zfmt.JSONFmt` (or unset) | leave `Marshaler`/`Marshal`/`Unmarshal` nil, or `zkafka.FromFormatter(zkafka.JSONFormatter{})` | `zkafka` |
+| `zfmt.JSONFmt` (or unset) | leave `Marshaler`/`Marshal`/`Unmarshal` nil (default `encoding/json/v2`), or `zkafka.FromFormatter(zfmtjson.Formatter{})` | `zkafka` / `github.com/zillow/zfmt/zfmtjson` |
 | `zfmt.StringFmt` | `zkafka.FromFormatter(zfmtbytes.Formatter{})` | `github.com/zillow/zfmt/zfmtbytes` |
 | `zfmt.ProtoRawFmt` / `ProtoBase64Fmt` / `ProtoJSONFmt` | `zkafka.FromFormatter(zfmtproto.RawFormatter{})` / `Base64Formatter{}` / `JSONFormatter{}` | `github.com/zillow/zfmt/zfmtproto` |
 | `zfmt.AvroFmt` | `zkafka.FromFormatter(zfmtavro.NewFormatter())` | `github.com/zillow/zfmt/zfmtavro` |
@@ -142,6 +150,9 @@ cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
 | `msg.Value()` | `msg.Value`, or `bytes.Clone(msg.Value)` | `zkafka` |
 | `GetMsgFromFake(&FakeMessage{Key: k, ValueData: v, Marshaler: m})` | `&Message{Key: k, Value: encoded, Marshaler: m}` | `zkafka` |
 | `WithHeaders(h)` (struct `WriteOption`) | `WithHeaders(h)` (`WriteOption` = `func(*WriteSettings)`) + `NewWriteSettings(opts...)` | `zkafka` |
+| `Option` | `ClientOption` | `zkafka` |
+| `WorkFactory.Create(...) *Work` / `CreateWithFunc(...) *Work` | `WorkFactory.Create(...) (*Work, error)` / `CreateWithFunc(...) (*Work, error)` | `zkafka` |
+| `LifecyclePreProcessingMeta.Message` | `LifecyclePreProcessingMeta.Msg` | `zkafka` |
 | `LoggerOption(l)` | `WithClientLogger(l)` | `zkafka` |
 | `WithClientTracerProviderOption(tp)` | `WithClientTracerProvider(tp)` | `zkafka` |
 | `KafkaGroupPrefixOption(p)` | `WithKafkaGroupPrefix(p)` | `zkafka` |

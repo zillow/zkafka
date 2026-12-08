@@ -9,7 +9,7 @@
 
 `go get -u github.com/zillow/zkafka/v3`
 
-Upgrading from v2? Marshaler selection, schema registry support, `Message` and write options changed in 3.0.0; see the migration notes in [changelog.md](changelog.md).
+Upgrading from v2? See the [Migration Guide](#migration-guide) below and the full details in [changelog.md](changelog.md).
 
 ## About
 
@@ -70,7 +70,10 @@ to listen to, and execute specified code (defined in the user-controlled `proces
    topicConfig := zkafka.TopicConfig{Topic: "my-topic", GroupdID: "mygroup", ClientID: "myclient"}
    // this implements the interface specified above and will be executed for each read message
    processor := &Processor{}
-   work := wf.Create(topicConfig, processor)
+   work, err := wf.Create(topicConfig, processor)
+   if err != nil {
+      return err
+   }
 ```
 
 All that's left now is to kick off the run loop (this will connect to the Kafka broker, create a Kafka consumer group, undergo consumer group assignments, and after the assignment begins polling for messages).
@@ -100,7 +103,7 @@ That's done for brevity in the readme, production use cases should take advantag
 `zkafka.Work` supports a concept called `virtual partitions`. This extends
 the Kafka `partition` concept. Message ordering is guaranteed within a Kafka partition,
 and the same holds true for a `virtual partition`. Every `zkafka.Work` object manages a pool
-of goroutines called processors (1 by default and controlled by the `zkafka.WithSpeedup(n uint16)` option).
+of goroutines called processors (1 by default and controlled by the `zkafka.WithSpeedup(n uint)` option).
 Each processor reads from a goroutine channel called a `virtual partition`.
 When a message is read by the reader, it is assigned to one of the virtual partitions based on `hash(message.Key) % virtual partition count`.
 This follows the same mechanism used by Kafka. With this strategy, a message with the same key will be assigned
@@ -275,14 +278,14 @@ special processing of these messages.
 
 Every reader and writer owns a `zkafka.Marshaler`, which converts between Go values and the bytes of the Kafka
 message value. It is set in code through the `Marshaler` field of `ProducerTopicConfig` / `ConsumerTopicConfig`.
-When the field is nil, `zkafka.FromFormatter(zkafka.JSONFormatter{})` (`encoding/json`) is used.
+When the field is nil, `zkafka` uses a built-in `encoding/json/v2` formatter.
 
 A `Marshaler` receives the topic with each value, which schema registry marshalers need. Most formatters don't,
 and implement the simpler `zkafka.Formatter` instead:
 
 ```go
 Marshal(v any) ([]byte, error)
-Unmarshal(b []byte, v any) error
+Unmarshal(data []byte, v any) error
 ```
 
 `zkafka.FromFormatter` adapts a `Formatter` to a `Marshaler`. The formatters in [zfmt](https://github.com/zillow/zfmt)
@@ -315,7 +318,7 @@ ccfg := zkafka.ConsumerTopicConfig{
 To override for a single reader or writer call, pass a `ReaderOption` (`func(*zkafka.ReaderSettings)`) or
 `WriterOption` (`func(*zkafka.WriterSettings)`).
 
-The `zkafka` module itself imports no serialization library beyond `encoding/json`, so a service that only sends
+The `zkafka` module itself imports no serialization library beyond `encoding/json/v2`, so a service that only sends
 JSON doesn't link protobuf or avro. Schema registry support lives in the separate `github.com/zillow/zkafka/zkafkasr`
 module, which pulls those in only for services that depend on it.
 
@@ -412,3 +415,19 @@ ccfg := ConsumerTopicConfig{
    },
 }
 ```
+
+### Migration Guide
+
+#### V2 to V3
+
+1. **Module path & Go version:** Update imports from `github.com/zillow/zkafka/v2` to `github.com/zillow/zkafka/v3` (requires Go 1.27).
+2. **Marshalers & config files:** `Formatter`, `SchemaRegistry`, and `SchemaID` fields were removed from `ConsumerTopicConfig` and `ProducerTopicConfig`. Set `Marshaler` (via `zkafka.FromFormatter(...)` or `zkafkasr.New*Marshaler(...)`) or the per-direction `Marshal` / `Unmarshal` callbacks in code. Remove legacy `Formatter` / `SchemaRegistry` / `SchemaID` keys from JSON/YAML topic config files—Go's `encoding/json` ignores unknown fields by default, so leaving them behind would silently fall back to the default JSON marshaler.
+3. **Schema registry:** Move schema registry imports to `github.com/zillow/zkafka/zkafkasr` (`NewAvroMarshaler`, `NewProtoMarshaler`, `NewJSONMarshaler`).
+4. **Options & work creation:**
+   - Option types are now `func(*<Scope>Settings)` over exported settings structs (`ClientOption`, `ReaderOption`, `WriterOption`, `WriteOption`, `WorkFactoryOption`, `WorkOption`).
+   - `WorkFactory.Create` and `WorkFactory.CreateWithFunc` now return `(*Work, error)` so invalid settings (such as dead-letter topic config) fail at construction time.
+   - `WorkSettings.Speedup`, `WithSpeedup`, and `WorkSettings.CircuitBreakAfter` now use `uint`.
+   - `LifecyclePreProcessingMeta.Message` was renamed to `Msg`.
+5. **Messages & writes:** `Message.Key` is `*string`, `Message.Value` / `Marshaler` / `DoneFunc` are exported fields, and `Write*` methods take `...WriteOption` (inspectable via `NewWriteSettings`).
+
+See [changelog.md](changelog.md) for the complete v2 → v3 mapping table and release notes.

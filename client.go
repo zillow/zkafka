@@ -42,7 +42,7 @@ type Client struct {
 }
 
 // NewClient instantiates a kafka client to get readers and writers
-func NewClient(conf Config, opts ...Option) *Client {
+func NewClient(conf Config, opts ...ClientOption) *Client {
 	s := ClientSettings{
 		Logger: NoopLogger{},
 	}

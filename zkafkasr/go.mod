@@ -34,8 +34,8 @@ require (
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
 	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1 // indirect
 	github.com/sony/gobreaker/v2 v2.4.0 // indirect
-	go.opentelemetry.io/otel v1.47.0 // indirect
-	go.opentelemetry.io/otel/trace v1.47.0 // indirect
+	go.opentelemetry.io/otel v1.48.0 // indirect
+	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
 	golang.org/x/crypto v0.56.0 // indirect
@@ -49,4 +49,7 @@ require (
 
 // The schema registry marshalers live in their own module so that zkafka users who do not use Confluent
 // Schema Registry never pull avro, protobuf, or JSON schema serdes into their module graph.
+//
+// Release ordering: tag github.com/zillow/zkafka/v3 v3.0.0 first, drop this replace directive,
+// then tag zkafkasr/v1.0.0.
 replace github.com/zillow/zkafka/v3 => ../

@@ -1023,7 +1023,7 @@ func Test_KafkaClientsCanWriteToTheirDeadLetterTopic(t *testing.T) {
 
 	t.Log("assert message from dlt")
 	assertEqual(t, got, msg)
-	assertEqual(t, dltMsgWrapper.Key, key)
+	assertEqual(t, dltMsgWrapper.Key, &key)
 }
 
 func Test_WorkDelay_GuaranteesProcessingDelayedAtLeastSpecifiedDelayDurationFromWhenMessageWritten(t *testing.T) {

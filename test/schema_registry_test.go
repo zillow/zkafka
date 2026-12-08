@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zillow/zkafka/v3"
 	"github.com/zillow/zkafka/v3/test/evolution/avro1"
-	avro1x "github.com/zillow/zkafka/v3/test/evolution/avro1x"
 	"github.com/zillow/zkafka/v3/test/evolution/json1"
 	"github.com/zillow/zkafka/v3/test/evolution/proto1"
 	"github.com/zillow/zkafka/zkafkasr"
@@ -115,24 +114,12 @@ func Test_SchemaNotRegistered_ResultsInWorkerDecodeError(t *testing.T) {
 	writer1, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: fmt.Sprintf("writer-%s-%s", t.Name(), uuid.NewString()),
 		Topic:    topic,
-		Marshaler: newAvroMarshaler(t, zkafkasr.Config{
-			URL: "mock://",
-			Serialization: zkafkasr.SerializationConfig{
-				Schema: dummyEventSchema1,
-			},
-		}),
 	})
 	require.NoError(t, err)
 
-	id := uuid.NewString()
-
-	evt1 := avro1x.Event{
-		Id:                     id,
-		Deliveredatdatetimeutc: rand.Int63(),
-		Eventtype:              avro1x.EventTypeCreated,
-	}
-
-	_, err = writer1.Write(ctx, evt1)
+	// Confluent wire format: magic byte 0x00 + 4-byte big-endian schema ID (1) + payload,
+	// written without registering the schema so the consumer's schema lookup fails.
+	_, err = writer1.WriteRaw(ctx, nil, []byte{0, 0, 0, 0, 1, 2, 3})
 	require.NoError(t, err)
 
 	consumerTopicConfig := zkafka.ConsumerTopicConfig{

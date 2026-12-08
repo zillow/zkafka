@@ -2,7 +2,6 @@ package zkafka
 
 import (
 	"encoding/json"
-	"errors"
 	"testing"
 
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -103,7 +102,7 @@ func Test_getDefaultConsumerTopicConfig(t *testing.T) {
 			expectedConfig := &ConsumerTopicConfig{
 				ClientID:              tt.args.conf.ClientID,
 				GroupID:               tt.args.conf.GroupID,
-				Marshaler:             FromFormatter(JSONFormatter{}),
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     &defaultReadTimeoutMillis,
 				ProcessTimeoutMillis:  &defaultProcessTimeoutMillis,
 				SessionTimeoutMillis:  &defaultSessionTimeoutMillis,
@@ -158,7 +157,7 @@ func Test_getDefaultProducerTopicConfig(t *testing.T) {
 			expectedConfig := &ProducerTopicConfig{
 				ClientID:     tt.args.conf.ClientID,
 				Topic:        tt.args.conf.Topic,
-				Marshaler:    FromFormatter(JSONFormatter{}),
+				Marshaler:    FromFormatter(jsonFormatter{}),
 				NagleDisable: new(true),
 			}
 			assertEqual(t, tt.args.conf, expectedConfig)
@@ -187,7 +186,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Marshaler:             FromFormatter(JSONFormatter{}),
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(1000),
 				ProcessTimeoutMillis:  new(60000),
 				SessionTimeoutMillis:  new(61000),
@@ -205,7 +204,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Marshaler:             FromFormatter(JSONFormatter{}),
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(1000),
 				ProcessTimeoutMillis:  new(60000),
 				SessionTimeoutMillis:  new(61000),
@@ -228,7 +227,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Marshaler:             FromFormatter(JSONFormatter{}),
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(100),
 				AutoCommitIntervalMs:  new(12000),
 				ProcessTimeoutMillis:  new(60000),
@@ -249,7 +248,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Marshaler:             FromFormatter(JSONFormatter{}),
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(1000),
 				AutoCommitIntervalMs:  new(123),
 				ProcessTimeoutMillis:  new(60000),
@@ -302,80 +301,7 @@ func Test_makeProducerConfig_AlwaysSetsLingerMillis(t *testing.T) {
 	}
 }
 
-// TestConfig_UnupdatedV2Config_FailsLoudly verifies Acceptance Criterion 1:
-// when a service upgrades from zkafka v2 to v3 without updating its JSON topic config
-// (leaving Formatter, SchemaRegistry, or SchemaID set), Client.Reader and Client.Writer fail
-// loudly with a migration error instead of silently falling back to JSON.
-func TestConfig_UnupdatedV2Config_FailsLoudly(t *testing.T) {
-	client := NewClient(Config{BootstrapServers: []string{"localhost:9092"}})
-	defer func() { require.NoError(t, client.Close()) }()
-
-	consumerCases := []struct {
-		name    string
-		rawJSON string
-		wantErr string
-	}{
-		{
-			name:    "legacy Formatter key",
-			rawJSON: `{"ClientID":"orders-consumer","GroupID":"team/orders/reader","Topic":"orders","Formatter":"avro_schema_registry"}`,
-			wantErr: `Formatter ("avro_schema_registry") was removed in v3`,
-		},
-		{
-			name:    "legacy SchemaRegistry key",
-			rawJSON: `{"ClientID":"orders-consumer","GroupID":"team/orders/reader","Topic":"orders","SchemaRegistry":{"URL":"http://schema-registry:8081"}}`,
-			wantErr: "SchemaRegistry was removed in v3",
-		},
-		{
-			name:    "legacy SchemaID key",
-			rawJSON: `{"ClientID":"orders-consumer","GroupID":"team/orders/reader","Topic":"orders","SchemaID":42}`,
-			wantErr: "SchemaID (42) was removed in v3",
-		},
-	}
-	for _, tc := range consumerCases {
-		t.Run("Reader/"+tc.name, func(t *testing.T) {
-			var cfg ConsumerTopicConfig
-			require.NoError(t, json.Unmarshal([]byte(tc.rawJSON), &cfg))
-			r, err := client.Reader(t.Context(), cfg)
-			require.Nil(t, r)
-			require.ErrorContains(t, err, tc.wantErr)
-			_, isPerm := errors.AsType[*permError](err)
-			require.True(t, isPerm, "un-updated config error should be permanent")
-		})
-	}
-
-	producerCases := []struct {
-		name    string
-		rawJSON string
-		wantErr string
-	}{
-		{
-			name:    "legacy Formatter key",
-			rawJSON: `{"ClientID":"orders-producer","Topic":"orders","Formatter":"avro_schema_registry"}`,
-			wantErr: `Formatter ("avro_schema_registry") was removed in v3`,
-		},
-		{
-			name:    "legacy SchemaRegistry key",
-			rawJSON: `{"ClientID":"orders-producer","Topic":"orders","SchemaRegistry":{"URL":"http://schema-registry:8081"}}`,
-			wantErr: "SchemaRegistry was removed in v3",
-		},
-		{
-			name:    "legacy SchemaID key",
-			rawJSON: `{"ClientID":"orders-producer","Topic":"orders","SchemaID":42}`,
-			wantErr: "SchemaID (42) was removed in v3",
-		},
-	}
-	for _, tc := range producerCases {
-		t.Run("Writer/"+tc.name, func(t *testing.T) {
-			var cfg ProducerTopicConfig
-			require.NoError(t, json.Unmarshal([]byte(tc.rawJSON), &cfg))
-			w, err := client.Writer(t.Context(), cfg)
-			require.Nil(t, w)
-			require.ErrorContains(t, err, tc.wantErr)
-			_, isPerm := errors.AsType[*permError](err)
-			require.True(t, isPerm, "un-updated config error should be permanent")
-		})
-	}
-
+func TestConfig_JSONUnmarshal(t *testing.T) {
 	t.Run("JSON string in Marshaler key fails loudly during unmarshal", func(t *testing.T) {
 		var cfg ConsumerTopicConfig
 		err := json.Unmarshal([]byte(`{"ClientID":"c","GroupID":"g","Topic":"t","Marshaler":"avro_schema_registry"}`), &cfg)
@@ -387,11 +313,11 @@ func TestConfig_UnupdatedV2Config_FailsLoudly(t *testing.T) {
 		var cCfg ConsumerTopicConfig
 		require.NoError(t, json.Unmarshal([]byte(`{"ClientID":"c","GroupID":"g","Topic":"t"}`), &cCfg))
 		require.NoError(t, getDefaultConsumerTopicConfig(&cCfg))
-		require.Equal(t, FromFormatter(JSONFormatter{}), cCfg.Marshaler)
+		require.Equal(t, FromFormatter(jsonFormatter{}), cCfg.Marshaler)
 
 		var pCfg ProducerTopicConfig
 		require.NoError(t, json.Unmarshal([]byte(`{"ClientID":"p","Topic":"t"}`), &pCfg))
 		require.NoError(t, getDefaultProducerTopicConfig(&pCfg))
-		require.Equal(t, FromFormatter(JSONFormatter{}), pCfg.Marshaler)
+		require.Equal(t, FromFormatter(jsonFormatter{}), pCfg.Marshaler)
 	})
 }

@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/zillow/zfmt/zfmtjson v1.0.0-alpha.1
+	github.com/zillow/zfmt/zfmtjson v1.0.0-alpha.2
 	github.com/zillow/zkafka/v3 v3.0.0
 	github.com/zillow/zkafka/zkafkasr v0.0.0
 )

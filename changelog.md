@@ -22,7 +22,7 @@ options become settings structs with unused helpers removed, and the root module
 3. New `Formatter` interface for topic-agnostic formatters (`Marshal(v any) ([]byte, error)`,
    `Unmarshal(data []byte, v any) error`), matching `zsqs`'s `Formatter`, along with `FromFormatter(f)` to adapt a
    `Formatter` to a `Marshaler`. Every zfmt formatter module (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`,
-   `v1.0.0-alpha.1` and later) satisfies `Formatter`. The method is spelled `Marshal`: the legacy root
+   `v1.0.0-alpha.2` and later) satisfies `Formatter`. The method is spelled `Marshal`: the legacy root
    `github.com/zillow/zfmt` v1.x module used `Marshall`, so custom formatters must rename it and legacy root `zfmt` v1.x
    formatters do not satisfy `Formatter`.
 4. Per-direction callbacks override `Marshaler` when set:

@@ -6,10 +6,10 @@ require (
 	github.com/confluentinc/confluent-kafka-go/v2 v2.16.1
 	github.com/heetch/avro v0.4.79
 	github.com/stretchr/testify v1.12.1
-	github.com/zillow/zfmt/zfmtavro v1.0.0-alpha.1
-	github.com/zillow/zfmt/zfmtbytes v1.0.0-alpha.1
-	github.com/zillow/zfmt/zfmtjson v1.0.0-alpha.1
-	github.com/zillow/zfmt/zfmtproto v1.0.0-alpha.1
+	github.com/zillow/zfmt/zfmtavro v1.0.0-alpha.2
+	github.com/zillow/zfmt/zfmtbytes v1.0.0-alpha.2
+	github.com/zillow/zfmt/zfmtjson v1.0.0-alpha.2
+	github.com/zillow/zfmt/zfmtproto v1.0.0-alpha.2
 	github.com/zillow/zkafka/v3 v3.0.0
 	google.golang.org/protobuf v1.36.12
 )

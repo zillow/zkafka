@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
-	"github.com/zillow/zfmt"
 )
 
 const (
@@ -75,16 +74,13 @@ type ConsumerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Formatter is json if not defined
-	Formatter zfmt.FormatterType
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON (encoding/json/v2).
+	// Use FromFormatter to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	Marshaler Marshaler
 
-	SchemaRegistry SchemaRegistryConfig
-
-	// SchemaID defines the schema registered with Confluent schema Registry
-	// Default value is 0, and it implies that both Writer and Reader do not care about schema validation
-	// and should encode/decode the message based on data type provided.
-	// Currently, this only works with SchematizedAvroFormatter
-	SchemaID int
+	// Unmarshal overrides Marshaler.Unmarshal when set. Precedence: Unmarshal > Marshaler > JSON.
+	// Method values from zfmt formatters (e.g. Unmarshal: f.Unmarshal) satisfy this directly.
+	Unmarshal func(data []byte, v any) error `json:"-"`
 
 	// Enable kafka transaction, default to false
 	Transaction bool
@@ -122,14 +118,6 @@ type ConsumerTopicConfig struct {
 
 	// DeadLetterTopicConfig allows you to specify a topic for which to write messages which failed during processing to
 	DeadLetterTopicConfig *ProducerTopicConfig
-}
-
-func (p ConsumerTopicConfig) GetFormatter() zfmt.FormatterType {
-	return p.Formatter
-}
-
-func (p ConsumerTopicConfig) GetSchemaID() int {
-	return p.SchemaID
 }
 
 // topics returns a logical slice of the topics specified in the configuration,
@@ -171,18 +159,13 @@ type ProducerTopicConfig struct {
 	// The values here will be overwritten by the values of TopicConfig fields if specified there as well.
 	AdditionalProps map[string]any
 
-	// Formatter is json if not defined
-	Formatter zfmt.FormatterType
+	// Marshaler encodes and decodes this topic's message values. Nil means JSON (encoding/json/v2).
+	// Use FromFormatter to plug in a zfmt formatter, or a zkafkasr constructor for schema registry.
+	Marshaler Marshaler
 
-	// SchemaRegistry provides details about connecting to a schema registry including URL
-	// as well as others.
-	SchemaRegistry SchemaRegistryConfig
-
-	// SchemaID defines the schema registered with Confluent schema Registry
-	// Default value is 0, and it implies that both Writer and Reader do not care about schema validation
-	// and should encode/decode the message based on data type provided.
-	// Currently, this only works with SchematizedAvroFormatter
-	SchemaID int
+	// Marshal overrides Marshaler.Marshal when set. Precedence: Marshal > Marshaler > JSON.
+	// Method values from zfmt formatters (e.g. Marshal: f.Marshal) satisfy this directly.
+	Marshal func(v any) ([]byte, error) `json:"-"`
 
 	// Enable kafka transaction, default to false
 	Transaction bool
@@ -205,41 +188,6 @@ type ProducerTopicConfig struct {
 	SaslPassword *string
 }
 
-func (p ProducerTopicConfig) GetFormatter() zfmt.FormatterType {
-	return p.Formatter
-}
-
-func (p ProducerTopicConfig) GetSchemaID() int {
-	return p.SchemaID
-}
-
-type SchemaRegistryConfig struct {
-	// URL is the schema registry URL. During serialization and deserialization
-	// schema registry is checked against to confirm schema compatability.
-	URL string
-	// Serialization provides additional information used by schema registry formatters during serialization (data write)
-	Serialization SerializationConfig
-	// Deserialization provides additional information used by schema registry formatters during deserialization (data read)
-	Deserialization DeserializationConfig
-	// SubjectName allows the specification of the SubjectName. If not specified defaults to [topic name strategy](https://docs.confluent.io/platform/current/schema-registry/fundamentals/serdes-develop/index.html#subject-name-strategy)
-	SubjectName string
-}
-
-type SerializationConfig struct {
-	// AutoRegisterSchemas indicates whether new schemas (those that evolve existing schemas or are brand new) should be registered
-	// with schema registry dynamically. This feature is typically not used for production workloads
-	AutoRegisterSchemas bool
-	// Schema is used exclusively by the avro schema registry formatter today. Its necessary to provide proper schema evolution properties
-	// expected by typical use cases.
-	Schema string
-}
-
-type DeserializationConfig struct {
-	// Schema is used exclusively by the avro schema registry formatter today. It's necessary to provide proper schema evolution properties
-	// expected by typical use cases.
-	Schema string
-}
-
 func getDefaultConsumerTopicConfig(topicConfig *ConsumerTopicConfig) error {
 	if topicConfig.ClientID == "" {
 		return errors.New("invalid config, ClientID must not be empty")
@@ -251,9 +199,8 @@ func getDefaultConsumerTopicConfig(topicConfig *ConsumerTopicConfig) error {
 		return &permError{e: errors.New("invalid config, no topics specified")}
 	}
 
-	if string(topicConfig.Formatter) == "" {
-		// default to json formatter
-		topicConfig.Formatter = zfmt.JSONFmt
+	if topicConfig.Marshaler == nil {
+		topicConfig.Marshaler = defaultMarshaler()
 	}
 
 	const defaultProcessTimeoutMillis = 60 * 1000
@@ -288,9 +235,8 @@ func getDefaultProducerTopicConfig(topicConfig *ProducerTopicConfig) error {
 		topicConfig.NagleDisable = new(true)
 	}
 
-	if string(topicConfig.Formatter) == "" {
-		// default to json formatter
-		topicConfig.Formatter = zfmt.JSONFmt
+	if topicConfig.Marshaler == nil {
+		topicConfig.Marshaler = defaultMarshaler()
 	}
 
 	return nil
@@ -394,9 +340,7 @@ func makeProducerConfig(conf Config, topicConfig ProducerTopicConfig) (kafka.Con
 		configMap[deliveryTimeoutMs] = *topicConfig.DeliveryTimeoutMs
 	}
 
-	if topicConfig.LingerMillis >= 0 {
-		configMap[lingerMs] = topicConfig.LingerMillis
-	}
+	configMap[lingerMs] = topicConfig.LingerMillis
 
 	if topicConfig.NagleDisable != nil {
 		configMap[socketNagleDisable] = *topicConfig.NagleDisable

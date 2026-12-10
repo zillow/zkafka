@@ -6,20 +6,20 @@ import (
 	"maps"
 	"time"
 
-	"github.com/sony/gobreaker"
+	"github.com/sony/gobreaker/v2"
 )
 
 type LifecyclePostReadMeta struct {
 	Topic   string
 	GroupID string
 	// Message that was read (will be non nil)
-	Message *Message
+	Msg *Message
 }
 
 type LifecyclePostReadImmediateMeta struct {
 	// Message that was read (could be nil)
-	Message *Message
-	Err     error
+	Msg *Message
+	Err error
 }
 
 type LifecyclePreProcessingMeta struct {
@@ -28,8 +28,8 @@ type LifecyclePreProcessingMeta struct {
 	VirtualPartitionIndex int
 	// Time since the message was sent to the topic
 	TopicLag time.Duration
-	// Message containing being processed
-	Message *Message
+	// Message being processed
+	Msg *Message
 }
 
 type LifecyclePostProcessingMeta struct {

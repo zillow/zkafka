@@ -13,8 +13,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/require"
-	"github.com/zillow/zfmt"
-	mock_confluent "github.com/zillow/zkafka/v2/mocks/confluent"
+	mock_confluent "github.com/zillow/zkafka/v3/mocks/confluent"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
@@ -104,11 +103,11 @@ func TestClient_WithOptions(t *testing.T) {
 	}
 
 	c := NewClient(Config{},
-		LoggerOption(NoopLogger{}),
-		WithClientTracerProviderOption(tp),
+		WithClientLogger(NoopLogger{}),
+		WithClientTracerProvider(tp),
 		WithClientTextMapPropagator(p),
 		WithClientLifecycleHooks(hooks),
-		KafkaGroupPrefixOption("servicename"))
+		WithKafkaGroupPrefix("servicename"))
 
 	require.NotNil(t, c.logger, "WithLogger should set logger successfully")
 	require.Equal(t, tp, c.tp)
@@ -178,23 +177,6 @@ func TestClient_Reader(t *testing.T) {
 		},
 
 		{
-			name: "create new KReader with bad formatter",
-			fields: fields{
-				consumerProvider: mockConfluentConsumerProvider{err: false}.NewConsumer,
-				readers:          make(map[string]*KReader),
-			},
-			args: args{
-				topicConfig: ConsumerTopicConfig{
-					ClientID:         "test-id",
-					GroupID:          "group",
-					Topic:            "topic",
-					Formatter:        zfmt.FormatterType("nonexistantformatter"),
-					BootstrapServers: []string{"remotehost:8080"},
-				},
-			},
-			wantErr: "unsupported formatter nonexistantformatter",
-		},
-		{
 			name: "create new KReader for closed KReader",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
@@ -207,7 +189,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic"},
-				opts:        []ReaderOption{RFormatterOption(&zfmt.AvroFormatter{})},
+				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -216,14 +198,14 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Formatter:             zfmt.JSONFmt,
+					Marshaler:             FromFormatter(jsonFormatter{}),
 					ReadTimeoutMillis:     new(1000),
 					ProcessTimeoutMillis:  new(60000),
 					SessionTimeoutMillis:  new(61000),
 					MaxPollIntervalMillis: new(61000),
 				},
 				logger:    NoopLogger{},
-				formatter: zfmtShim{&zfmt.AvroFormatter{}},
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -240,7 +222,7 @@ func TestClient_Reader(t *testing.T) {
 			args: args{
 				ctx:         context.TODO(),
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic", ReadTimeoutMillis: new(10000), ProcessTimeoutMillis: new(10000), SessionTimeoutMillis: new(20000), MaxPollIntervalMillis: new(21000)},
-				opts:        []ReaderOption{RFormatterOption(&zfmt.AvroFormatter{})},
+				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KReader{
 				consumer: MockKafkaConsumer{ID: "stew"},
@@ -249,14 +231,14 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:  "group",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Formatter:             zfmt.JSONFmt,
+					Marshaler:             FromFormatter(jsonFormatter{}),
 					ReadTimeoutMillis:     new(10000),
 					ProcessTimeoutMillis:  new(10000),
 					SessionTimeoutMillis:  new(20000),
 					MaxPollIntervalMillis: new(21000),
 				},
 				logger:    NoopLogger{},
-				formatter: zfmtShim{&zfmt.AvroFormatter{}},
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -314,7 +296,7 @@ func TestClient_Reader(t *testing.T) {
 					assertEqual(t, a, b, cmpopts.IgnoreUnexported(MockKafkaConsumer{}))
 				}
 				assertEqual(t, gotReader.logger, tt.want.logger)
-				assertEqual(t, gotReader.formatter, tt.want.formatter)
+				assertEqual(t, gotReader.marshaler, tt.want.marshaler)
 			}
 		})
 	}
@@ -371,21 +353,21 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
-				opts:        []WriterOption{WFormatterOption(&zfmt.ProtobufRawFormatter{})},
+				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Formatter:    zfmt.JSONFmt,
+					Marshaler:    FromFormatter(jsonFormatter{}),
 					NagleDisable: new(true),
 					LingerMillis: 0,
 				},
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
-				formatter: zfmtShim{&zfmt.ProtobufRawFormatter{}},
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -401,21 +383,21 @@ func TestClient_Writer(t *testing.T) {
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic", LingerMillis: 1, NagleDisable: new(false)},
-				opts:        []WriterOption{WFormatterOption(&zfmt.ProtobufRawFormatter{})},
+				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
 			want: &KWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
 					// some sensible default filled out by the client
-					Formatter:    zfmt.JSONFmt,
+					Marshaler:    FromFormatter(jsonFormatter{}),
 					NagleDisable: new(false),
 					LingerMillis: 1,
 				},
 				logger:    NoopLogger{},
 				tracer:    noop.TracerProvider{}.Tracer(""),
 				p:         propagation.TraceContext{},
-				formatter: zfmtShim{&zfmt.ProtobufRawFormatter{}},
+				marshaler: FromFormatter(stringFormatter{}),
 			},
 			wantErr: "",
 		},
@@ -471,7 +453,7 @@ func TestClient_Writer(t *testing.T) {
 
 			assertEqual(t, gotKWriter.topicConfig, tt.want.topicConfig)
 			assertEqual(t, gotKWriter.logger, tt.want.logger)
-			assertEqual(t, gotKWriter.formatter, tt.want.formatter)
+			assertEqual(t, gotKWriter.marshaler, tt.want.marshaler)
 		})
 	}
 }
@@ -492,20 +474,20 @@ func TestClient_Close(t *testing.T) {
 	r1, err := newReader(readerArgs{
 		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
 		cCfg: ConsumerTopicConfig{
-			Formatter: zfmt.StringFmt,
+			Marshaler: FromFormatter(stringFormatter{}),
 		},
 		consumerProvider: m,
-		f:                zfmtShim{F: &zfmt.StringFormatter{}},
+		marshaler:        FromFormatter(stringFormatter{}),
 		l:                &NoopLogger{},
 	})
 	require.NoError(t, err)
 	r2, err := newReader(readerArgs{
 		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
 		cCfg: ConsumerTopicConfig{
-			Formatter: zfmt.StringFmt,
+			Marshaler: FromFormatter(stringFormatter{}),
 		},
 		consumerProvider: m,
-		f:                zfmtShim{F: &zfmt.StringFormatter{}},
+		marshaler:        FromFormatter(stringFormatter{}),
 		l:                &NoopLogger{},
 	})
 	require.NoError(t, err)
@@ -557,136 +539,6 @@ func TestClient_Close(t *testing.T) {
 	}
 }
 
-func Test_getFormatter_Consumer(t *testing.T) {
-	type args struct {
-		topicConfig ConsumerTopicConfig
-	}
-	tests := []struct {
-		name    string
-		args    args
-		want    zfmt.Formatter
-		wantErr bool
-	}{
-		{
-			name:    "unsupported empty",
-			args:    args{topicConfig: ConsumerTopicConfig{}},
-			wantErr: true,
-		},
-		{
-			name:    "string",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("string")}},
-			want:    &zfmt.StringFormatter{},
-			wantErr: false,
-		},
-		{
-			name:    "json",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("json")}},
-			want:    &zfmt.JSONFormatter{},
-			wantErr: false,
-		},
-		{
-			name:    "protocol buffer",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("proto_raw")}},
-			want:    &zfmt.ProtobufRawFormatter{},
-			wantErr: false,
-		},
-		{
-			name:    "apache avro",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("avro")}},
-			want:    &zfmt.AvroFormatter{},
-			wantErr: false,
-		},
-		{
-			name:    "confluent avro with inferred schema ClientID",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("avro_schema"), SchemaID: 10}},
-			want:    &zfmt.SchematizedAvroFormatter{SchemaID: 10},
-			wantErr: false,
-		},
-		{
-			name:    "confluent json with schema ID",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("json_schema")}},
-			want:    &zfmt.SchematizedJSONFormatter{},
-			wantErr: false,
-		},
-		{
-			name:    "confluent json with inferred schema ID",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("json_schema"), SchemaID: 10}},
-			want:    &zfmt.SchematizedJSONFormatter{SchemaID: 10},
-			wantErr: false,
-		},
-		{
-			name:    "confluent json with schema ID",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("proto_schema_deprecated")}},
-			want:    &zfmt.SchematizedProtoFormatterDeprecated{},
-			wantErr: false,
-		},
-		{
-			name:    "unsupported",
-			args:    args{topicConfig: ConsumerTopicConfig{Formatter: zfmt.FormatterType("what"), SchemaID: 10}},
-			wantErr: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			defer recoverThenFail(t)
-			args := formatterArgs{
-				formatter: tt.args.topicConfig.Formatter,
-				schemaID:  tt.args.topicConfig.SchemaID,
-			}
-			c := Client{}
-			got, err := c.getFormatter(args)
-			if tt.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-				require.Equal(t, zfmtShim{tt.want}, got)
-			}
-		})
-	}
-}
-
-func Test_getFormatter_Producer(t *testing.T) {
-	type args struct {
-		topicConfig ProducerTopicConfig
-	}
-	tests := []struct {
-		name    string
-		args    args
-		want    zfmt.Formatter
-		wantErr bool
-	}{
-		{
-			name:    "confluent avro with schema ClientID",
-			args:    args{topicConfig: ProducerTopicConfig{Formatter: zfmt.FormatterType("avro_schema")}},
-			want:    &zfmt.SchematizedAvroFormatter{},
-			wantErr: false,
-		},
-		{
-			name:    "confluent json with inferred schema ID",
-			args:    args{topicConfig: ProducerTopicConfig{Formatter: zfmt.FormatterType("proto_schema_deprecated"), SchemaID: 10}},
-			want:    &zfmt.SchematizedProtoFormatterDeprecated{SchemaID: 10},
-			wantErr: false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			defer recoverThenFail(t)
-			args := formatterArgs{
-				formatter: tt.args.topicConfig.Formatter,
-				schemaID:  tt.args.topicConfig.SchemaID,
-			}
-			c := Client{}
-			got, err := c.getFormatter(args)
-			if tt.wantErr {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-				require.Equal(t, zfmtShim{tt.want}, got)
-			}
-		})
-	}
-}
-
 func TestClient_ConsumerProviderOptionAllowsForInjectionOfCustomConsumer(t *testing.T) {
 	defer recoverThenFail(t)
 	ctrl := gomock.NewController(t)
@@ -719,7 +571,7 @@ func TestClient_ConsumerProviderOptionAllowsForInjectionOfCustomConsumer(t *test
 
 	msg, err := reader.Read(context.Background())
 	require.NoError(t, err)
-	require.Equal(t, "hello", msg.Key)
+	require.Equal(t, new("hello"), msg.Key)
 }
 
 type mockConfluentConsumerProvider struct {
@@ -820,8 +672,7 @@ func Test_makeConfig_Consumer(t *testing.T) {
 					ClientID:    "clientid",
 					GroupID:     "group",
 					Topic:       "",
-					Formatter:   "",
-					SchemaID:    0,
+					Marshaler:   FromFormatter(stringFormatter{}),
 					Transaction: true,
 				},
 			},
@@ -838,8 +689,7 @@ func Test_makeConfig_Consumer(t *testing.T) {
 					ClientID:    "clientid",
 					GroupID:     "group",
 					Topic:       "",
-					Formatter:   "",
-					SchemaID:    0,
+					Marshaler:   FromFormatter(stringFormatter{}),
 					Transaction: true,
 				},
 			},
@@ -1287,6 +1137,8 @@ func Test_makeConfig_Producer(t *testing.T) {
 
 func assertEqual(t *testing.T, got, want any, opts ...cmp.Option) {
 	t.Helper()
+	// topic configs hold a FromFormatter adapter; compare the formatter it wraps rather than refusing the unexported field
+	opts = append(opts, cmp.AllowUnexported(formatterMarshaler{}))
 	if diff := cmp.Diff(got, want, opts...); diff != "" {
 		diff = fmt.Sprintf("\ngot: -\nwant: +\n%s", diff)
 		t.Fatal(diff)
@@ -1299,4 +1151,97 @@ func recoverThenFail(t *testing.T) {
 		fmt.Print(string(debug.Stack()))
 		t.Fatal(r)
 	}
+}
+
+func TestClient_ReaderWriter_PerDirectionCallbacksAndSettingsOverrides(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	var produced []byte
+	mockProd := mock_confluent.NewMockKafkaProducer(ctrl)
+	mockProd.EXPECT().Produce(gomock.Any(), gomock.Any()).DoAndReturn(func(msg *kafka.Message, dc chan kafka.Event) error {
+		produced = append([]byte(nil), msg.Value...)
+		go func() { dc <- msg }()
+		return nil
+	}).Times(2)
+	mockProd.EXPECT().Close().AnyTimes()
+
+	mockCons := mock_confluent.NewMockKafkaConsumer(ctrl)
+	mockCons.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).AnyTimes()
+	mockCons.EXPECT().ReadMessage(gomock.Any()).DoAndReturn(func(time.Duration) (*kafka.Message, error) {
+		return &kafka.Message{
+			TopicPartition: kafka.TopicPartition{Topic: new("cb-topic")},
+			Value:          produced,
+		}, nil
+	}).Times(2)
+	mockCons.EXPECT().Close().AnyTimes()
+
+	c := NewClient(
+		Config{BootstrapServers: []string{"localhost:9092"}},
+		WithProducerProvider(func(map[string]any) (KafkaProducer, error) { return mockProd, nil }),
+		WithConsumerProvider(func(map[string]any) (KafkaConsumer, error) { return mockCons, nil }),
+	)
+	defer func() { require.NoError(t, c.Close()) }()
+
+	// 1. TopicConfig Marshal/Unmarshal callbacks override Marshaler.
+	w1, err := c.Writer(t.Context(), ProducerTopicConfig{
+		ClientID:  "w1",
+		Topic:     "cb-topic",
+		Marshaler: FromFormatter(jsonFormatter{}),
+		Marshal: func(v any) ([]byte, error) {
+			return []byte("cb:" + v.(string)), nil
+		},
+	})
+	require.NoError(t, err)
+	_, err = w1.Write(t.Context(), "hello")
+	require.NoError(t, err)
+	require.Equal(t, []byte("cb:hello"), produced)
+
+	r1, err := c.Reader(t.Context(), ConsumerTopicConfig{
+		ClientID:  "r1",
+		GroupID:   "g1",
+		Topic:     "cb-topic",
+		Marshaler: FromFormatter(jsonFormatter{}),
+		Unmarshal: func(data []byte, v any) error {
+			*(v.(*string)) = "decoded:" + string(data)
+			return nil
+		},
+	})
+	require.NoError(t, err)
+	msg1, err := r1.Read(t.Context())
+	require.NoError(t, err)
+	var out1 string
+	require.NoError(t, msg1.Decode(&out1))
+	require.Equal(t, "decoded:cb:hello", out1)
+
+	// 2. WriterSettings.Marshal and ReaderSettings.Unmarshal override topicConfig callbacks.
+	w2, err := c.Writer(t.Context(), ProducerTopicConfig{
+		ClientID: "w2",
+		Topic:    "cb-topic",
+		Marshal:  func(v any) ([]byte, error) { return []byte("wrong"), nil },
+	}, func(s *WriterSettings) {
+		s.Marshal = func(v any) ([]byte, error) { return []byte("opt:" + v.(string)), nil }
+	})
+	require.NoError(t, err)
+	_, err = w2.Write(t.Context(), "world")
+	require.NoError(t, err)
+	require.Equal(t, []byte("opt:world"), produced)
+
+	r2, err := c.Reader(t.Context(), ConsumerTopicConfig{
+		ClientID:  "r2",
+		GroupID:   "g2",
+		Topic:     "cb-topic",
+		Unmarshal: func([]byte, any) error { return errors.New("should be overridden") },
+	}, func(s *ReaderSettings) {
+		s.Unmarshal = func(data []byte, v any) error {
+			*(v.(*string)) = "opt-decoded:" + string(data)
+			return nil
+		}
+	})
+	require.NoError(t, err)
+	msg2, err := r2.Read(t.Context())
+	require.NoError(t, err)
+	var out2 string
+	require.NoError(t, msg2.Decode(&out2))
+	require.Equal(t, "opt-decoded:opt:world", out2)
 }

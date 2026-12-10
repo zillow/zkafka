@@ -9,31 +9,43 @@ import (
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 )
 
-// Message is a container for kafka message
+// Message is a kafka message read by a Reader. Readers fill every field. Tests can construct one directly,
+// typically setting Value (or encoding a value into it), Topic and, when the code under test calls Done,
+// DoneFunc.
 type Message struct {
-	Key string
-	// There's a difference between a nil key and an empty key. A nil key gets assigned a topic partition by kafka via round-robin.
-	// An empty key is treated as a key with a value of "" and is assigned to a topic partition via the hash of the key (so will consistently go to the same key)
-	isKeyNil       bool
-	Headers        map[string][]byte
-	Offset         int64
-	Partition      int32
-	Topic          string
-	GroupID        string
-	TimeStamp      time.Time
-	value          []byte
+	// Key is the message key, or nil when the message has none. The two differ: kafka assigns a keyless message
+	// a partition round-robin, while an empty key is hashed like any other key.
+	Key       *string
+	Headers   map[string][]byte
+	Offset    int64
+	Partition int32
+	Topic     string
+	GroupID   string
+	TimeStamp time.Time
+	// Value is the kafka message value.
+	Value []byte
+	// Marshaler decodes Value in Decode. Nil means JSON (encoding/json/v2).
+	Marshaler Marshaler
+	// DoneFunc is called once, by the first call to Done or DoneWithContext, to mark the message processed.
+	// Readers set it to commit the message's offset. Nil means Done does nothing.
+	DoneFunc func(ctx context.Context)
+
+	// topicPartition is the confluent partition and offset a Reader read the message from, used to track
+	// in-flight work for commits.
 	topicPartition kafka.TopicPartition
-	fmt            kFormatter
-	doneFunc       func(ctx context.Context)
 	doneOnce       sync.Once
-	schema         string
 }
 
 // DoneWithContext is used to alert that message processing has completed.
 // This marks the message offset to be committed
 func (m *Message) DoneWithContext(ctx context.Context) {
+	if m == nil {
+		return
+	}
 	m.doneOnce.Do(func() {
-		m.doneFunc(ctx)
+		if m.DoneFunc != nil {
+			m.DoneFunc(ctx)
+		}
 	})
 }
 
@@ -43,39 +55,23 @@ func (m *Message) Done() {
 	if m == nil {
 		return
 	}
-	m.doneOnce.Do(func() {
-		m.doneFunc(context.Background())
-	})
+	m.DoneWithContext(context.Background())
 }
 
-// Decode reads message data and stores it in the value pointed to by v.
+// Decode decodes Value into v with the message's Marshaler, or JSON when Marshaler is nil.
 func (m *Message) Decode(v any) error {
-	if m.value == nil {
+	if m.Value == nil {
 		return errors.New("message is empty")
 	}
-	return m.unmarshall(v)
-}
-
-func (m *Message) unmarshall(target any) error {
-	if m.fmt == nil {
-		return errors.New("formatter is not supplied to decode kafka message")
+	marshaler := m.Marshaler
+	if marshaler == nil {
+		marshaler = defaultMarshaler()
 	}
-	return m.fmt.unmarshal(unmarshReq{
-		topic:  m.Topic,
-		data:   m.value,
-		target: target,
-		schema: m.schema,
+	return marshaler.Unmarshal(UnmarshalRequest{
+		Topic:  m.Topic,
+		Data:   m.Value,
+		Target: v,
 	})
-}
-
-// Value returns a copy of the current value byte array. Useful for debugging
-func (m *Message) Value() []byte {
-	if m == nil || m.value == nil {
-		return nil
-	}
-	out := make([]byte, len(m.value))
-	copy(out, m.value)
-	return out
 }
 
 func makeProducerMessageRaw(_ context.Context, topic string, key *string, value []byte) kafka.Message {

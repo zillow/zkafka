@@ -1,12 +1,11 @@
 package zkafka
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/require"
-
-	"github.com/zillow/zfmt"
 )
 
 func Test_getDefaultConsumerTopicConfig(t *testing.T) {
@@ -103,7 +102,7 @@ func Test_getDefaultConsumerTopicConfig(t *testing.T) {
 			expectedConfig := &ConsumerTopicConfig{
 				ClientID:              tt.args.conf.ClientID,
 				GroupID:               tt.args.conf.GroupID,
-				Formatter:             zfmt.JSONFmt,
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     &defaultReadTimeoutMillis,
 				ProcessTimeoutMillis:  &defaultProcessTimeoutMillis,
 				SessionTimeoutMillis:  &defaultSessionTimeoutMillis,
@@ -158,7 +157,7 @@ func Test_getDefaultProducerTopicConfig(t *testing.T) {
 			expectedConfig := &ProducerTopicConfig{
 				ClientID:     tt.args.conf.ClientID,
 				Topic:        tt.args.conf.Topic,
-				Formatter:    zfmt.JSONFmt,
+				Marshaler:    FromFormatter(jsonFormatter{}),
 				NagleDisable: new(true),
 			}
 			assertEqual(t, tt.args.conf, expectedConfig)
@@ -187,7 +186,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Formatter:             zfmt.JSONFmt,
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(1000),
 				ProcessTimeoutMillis:  new(60000),
 				SessionTimeoutMillis:  new(61000),
@@ -205,7 +204,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Formatter:             zfmt.JSONFmt,
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(1000),
 				ProcessTimeoutMillis:  new(60000),
 				SessionTimeoutMillis:  new(61000),
@@ -228,7 +227,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Formatter:             zfmt.JSONFmt,
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(100),
 				AutoCommitIntervalMs:  new(12000),
 				ProcessTimeoutMillis:  new(60000),
@@ -249,7 +248,7 @@ func Test_getDefaultConsumerTopicConfigSpecialCase(t *testing.T) {
 				ClientID:              "test",
 				GroupID:               "test_group",
 				Topic:                 "test_topic",
-				Formatter:             zfmt.JSONFmt,
+				Marshaler:             FromFormatter(jsonFormatter{}),
 				ReadTimeoutMillis:     new(1000),
 				AutoCommitIntervalMs:  new(123),
 				ProcessTimeoutMillis:  new(60000),
@@ -287,4 +286,38 @@ func Test_getDefaultProducerTopicConfigSpecialCase(t *testing.T) {
 			assertEqual(t, tt.args.conf, tt.want)
 		})
 	}
+}
+
+func Test_makeProducerConfig_AlwaysSetsLingerMillis(t *testing.T) {
+	for _, linger := range []int{-1, 0, 25} {
+		cfgMap, err := makeProducerConfig(
+			Config{BootstrapServers: []string{"localhost:9092"}},
+			ProducerTopicConfig{ClientID: "c", Topic: "t", LingerMillis: linger},
+		)
+		require.NoError(t, err)
+		got, ok := cfgMap[lingerMs]
+		require.True(t, ok, "linger.ms should always be set")
+		require.Equal(t, linger, got)
+	}
+}
+
+func TestConfig_JSONUnmarshal(t *testing.T) {
+	t.Run("JSON string in Marshaler key fails loudly during unmarshal", func(t *testing.T) {
+		var cfg ConsumerTopicConfig
+		err := json.Unmarshal([]byte(`{"ClientID":"c","GroupID":"g","Topic":"t","Marshaler":"avro_schema_registry"}`), &cfg)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "cannot unmarshal string")
+	})
+
+	t.Run("clean v3 JSON config succeeds and defaults to JSON", func(t *testing.T) {
+		var cCfg ConsumerTopicConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"ClientID":"c","GroupID":"g","Topic":"t"}`), &cCfg))
+		require.NoError(t, getDefaultConsumerTopicConfig(&cCfg))
+		require.Equal(t, FromFormatter(jsonFormatter{}), cCfg.Marshaler)
+
+		var pCfg ProducerTopicConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"ClientID":"p","Topic":"t"}`), &pCfg))
+		require.NoError(t, getDefaultProducerTopicConfig(&pCfg))
+		require.Equal(t, FromFormatter(jsonFormatter{}), pCfg.Marshaler)
+	})
 }

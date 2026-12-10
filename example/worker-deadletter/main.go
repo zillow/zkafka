@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zillow/zkafka/v2"
+	"github.com/zillow/zkafka/v3"
 )
 
 // Demonstrates reading from a topic via the zkafka.Work struct which is more convenient, typically, than using the consumer directly
@@ -19,7 +19,7 @@ func main() {
 	client := zkafka.NewClient(zkafka.Config{
 		BootstrapServers: []string{"localhost:29092"},
 	},
-		zkafka.LoggerOption(stdLogger{}),
+		zkafka.WithClientLogger(stdLogger{}),
 	)
 	// It's important to close the client after consumption to gracefully leave the consumer group
 	// (this commits completed work, and informs the broker that this consumer is leaving the group which yields a faster rebalance)
@@ -63,7 +63,10 @@ func main() {
 
 	wf := zkafka.NewWorkFactory(client)
 	// Register a processor which is executed per message.
-	work := wf.Create(topicConfig, &Processor{})
+	work, err := wf.Create(topicConfig, &Processor{})
+	if err != nil {
+		log.Panic(err)
+	}
 	if err := work.Run(ctx, shutdown); err != nil {
 		log.Panic(err)
 	}

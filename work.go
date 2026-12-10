@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/sony/gobreaker"
+	"github.com/sony/gobreaker/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -62,8 +62,8 @@ type Work struct {
 	// poolSize is how many goroutines can process messages simultaneously.
 	// It defines the worker pool size.
 	// default is 1.
-	// Use Speedup to control this option
-	poolSize *uint16
+	// Use WithSpeedup to control this option.
+	poolSize *uint
 
 	messageBuffer chan struct{}
 
@@ -74,16 +74,16 @@ type Work struct {
 	virtualPartitions []chan workUnit
 
 	// Circuit breaker to throttle reading from the topic.
-	cb *gobreaker.TwoStepCircuitBreaker
+	cb *gobreaker.TwoStepCircuitBreaker[any]
 
 	// Number of consecutive failures allowed before opening the circuit.
-	// Use CircuitBreakAfter to control
-	cbAfter *uint32
+	// Set via WorkSettings.CircuitBreakAfter.
+	cbAfter *uint
 
-	// Duration for which a circuit is open. Use CircuitBreakFor to control
+	// Duration for which a circuit is open. Set via WorkSettings.CircuitBreakFor.
 	cbFor *time.Duration
 
-	// Disable circuit breaking. Use WithDisableCircuitBreaker to control
+	// Disable circuit breaking. Use WithDisableCircuitBreaker to control.
 	disableCb bool
 
 	// Busy loop breaker. When circuit breaker circuit is open, instead of consuming cpu in a busy loop
@@ -160,13 +160,9 @@ func (w *Work) execReader(ctx context.Context, shutdown <-chan struct{}) error {
 // virtual partition. When the worker pool goroutine exists, the flag is flipped again, allowing
 // for a restart
 func (w *Work) execProcessors(ctx context.Context, shutdown <-chan struct{}) {
-	wg := sync.WaitGroup{}
-	wg.Add(len(w.virtualPartitions))
+	var wg sync.WaitGroup
 	for i := range w.virtualPartitions {
-		go func() {
-			w.processVirtualPartition(ctx, i, shutdown)
-			wg.Done()
-		}()
+		wg.Go(func() { w.processVirtualPartition(ctx, i, shutdown) })
 	}
 	wg.Wait()
 }
@@ -177,7 +173,7 @@ func (w *Work) execProcessors(ctx context.Context, shutdown <-chan struct{}) {
 func (w *Work) initiateProcessors(_ context.Context) {
 	poolSize := w.getPoolSize()
 	w.virtualPartitions = make([]chan workUnit, poolSize)
-	for i := 0; i < int(poolSize); i++ {
+	for i := range poolSize {
 		w.virtualPartitions[i] = make(chan workUnit, poolSize)
 	}
 }
@@ -189,7 +185,7 @@ func (w *Work) closeProcessors(_ context.Context) {
 }
 
 func (w *Work) fanOut(ctx context.Context, shutdown <-chan struct{}) error {
-	successFunc, err := w.cb.Allow()
+	done, err := w.cb.Allow()
 	// If circuit is open, Allow() returns error.
 	// If circuit is open, we don't read.
 	if err != nil {
@@ -207,16 +203,15 @@ func (w *Work) fanOut(ctx context.Context, shutdown <-chan struct{}) error {
 	msg, err := w.readMessage(ctx, shutdown)
 	if err != nil {
 		// some errors are permanent (incorrect configuration for example) and should break the work loop
-		tErr := &permError{}
-		if errors.As(err, &tErr) {
+		if _, ok := errors.AsType[*permError](err); ok {
 			return err
 		}
 	}
 
 	if w.lifecycle.PostReadImmediate != nil {
 		w.lifecycle.PostReadImmediate(ctx, LifecyclePostReadImmediateMeta{
-			Message: msg,
-			Err:     err,
+			Msg: msg,
+			Err: err,
 		})
 	}
 
@@ -224,19 +219,19 @@ func (w *Work) fanOut(ctx context.Context, shutdown <-chan struct{}) error {
 		w.logger.Warnw(ctx, "Kafka worker read message failed",
 			"error", err,
 			"topics", w.topicConfig.topics())
-		successFunc(false)
+		done(err)
 		return nil
 	}
 
 	if msg == nil {
-		successFunc(true)
+		done(nil)
 		return nil
 	}
 	if w.lifecycle.PostRead != nil {
 		ctx, err = w.lifecycle.PostRead(ctx, LifecyclePostReadMeta{
 			Topic:   msg.Topic,
 			GroupID: msg.GroupID,
-			Message: msg,
+			Msg:     msg,
 		})
 		if err != nil {
 			w.logger.Warnw(ctx, "Error in post read callback in worker", "offset", msg.Offset, "partition", msg.Partition, "topic", msg.Topic, "groupID", msg.GroupID)
@@ -244,7 +239,7 @@ func (w *Work) fanOut(ctx context.Context, shutdown <-chan struct{}) error {
 	}
 	w.logger.Debugw(ctx, "Kafka topic message received", "offset", msg.Offset, "partition", msg.Partition, "topic", msg.Topic, "groupID", msg.GroupID)
 
-	index, err := selectPartitionIndex(msg.Key, msg.isKeyNil, len(w.virtualPartitions))
+	index, err := selectPartitionIndex(msg.Key, len(w.virtualPartitions))
 	if err != nil {
 		// selectPartitionIndex should never return errors (as long as len(w.virtualPartitions) > 0 which should always be the case
 		w.logger.Warnw(ctx, "Failed to selected virtual partition index. Choosing 0 index since it is guaranteed to exist", "error", err)
@@ -254,9 +249,9 @@ func (w *Work) fanOut(ctx context.Context, shutdown <-chan struct{}) error {
 	case w.messageBuffer <- struct{}{}:
 		select {
 		case w.virtualPartitions[index] <- workUnit{
-			ctx:         ctx,
-			msg:         msg,
-			successFunc: successFunc,
+			ctx:  ctx,
+			msg:  msg,
+			done: done,
 		}:
 		case <-ctx.Done():
 			w.removeInWork(msg)
@@ -337,7 +332,7 @@ func (w *Work) processVirtualPartition(ctx context.Context, partitionIndex int, 
 				continue
 			}
 			err := w.processSingle(unit.ctx, msg, partitionIndex)
-			unit.successFunc(shouldNotCircuitBreak(err))
+			unit.done(err)
 			<-w.messageBuffer
 		}
 	}
@@ -487,7 +482,7 @@ func (w *Work) lifecyclePreProcessing(ctx context.Context, msg *Message, partiti
 			GroupID:               w.topicConfig.GroupID,
 			VirtualPartitionIndex: partitionIndex,
 			TopicLag:              time.Since(msg.TimeStamp),
-			Message:               msg,
+			Msg:                   msg,
 		}
 
 		var err error
@@ -538,7 +533,7 @@ func (w *Work) startSpan(ctx context.Context, msg *Message) (context.Context, sp
 			semconv.MessagingKafkaConsumerGroup(w.topicConfig.GroupID),
 			semconv.MessagingDestinationName(msg.Topic),
 			semconv.MessagingKafkaDestinationPartition(int(msg.Partition)),
-			semconv.MessagingKafkaMessageKey(msg.Key),
+			semconv.MessagingKafkaMessageKey(derefKey(msg.Key)),
 			semconv.MessagingKafkaMessageOffset(int(msg.Offset)),
 		),
 		trace.WithSpanKind(trace.SpanKindConsumer),
@@ -557,8 +552,8 @@ func (w *Work) processTimeoutDuration() time.Duration {
 	return time.Duration(*w.topicConfig.ProcessTimeoutMillis) * time.Millisecond
 }
 
-func (w *Work) getPoolSize() uint16 {
-	if w.poolSize == nil || *w.poolSize <= 0 {
+func (w *Work) getPoolSize() uint {
+	if w.poolSize == nil || *w.poolSize == 0 {
 		return 1
 	}
 	return *w.poolSize
@@ -623,8 +618,7 @@ func shouldNotCircuitBreak(err error) bool {
 		return true
 	}
 
-	processError := &ProcessError{}
-	if ok := errors.As(err, processError); ok {
+	if processError, ok := errors.AsType[ProcessError](err); ok {
 		return processError.DisableCircuitBreak
 	}
 
@@ -650,53 +644,99 @@ func NewWorkFactory(
 	kafkaProvider ClientProvider,
 	options ...WorkFactoryOption,
 ) WorkFactory {
-	factory := WorkFactory{
-		kafkaProvider: kafkaProvider,
-		logger:        NoopLogger{},
+	s := WorkFactorySettings{
+		Logger: NoopLogger{},
 	}
-
 	for _, option := range options {
 		if option != nil {
-			option.apply(&factory)
+			option(&s)
 		}
 	}
-	return factory
+	if s.Logger == nil {
+		s.Logger = NoopLogger{}
+	}
+	return WorkFactory{
+		kafkaProvider: kafkaProvider,
+		logger:        s.Logger,
+		tp:            s.TracerProvider,
+		p:             s.TextMapPropagator,
+		lifecycle:     s.LifecycleHooks,
+	}
 }
 
 // CreateWithFunc creates a new Work instance, but allows for the processor to be specified as a callback function
 // instead of an interface
-func (f WorkFactory) CreateWithFunc(topicConfig ConsumerTopicConfig, p func(_ context.Context, msg *Message) error, options ...WorkOption) *Work {
+func (f WorkFactory) CreateWithFunc(topicConfig ConsumerTopicConfig, p func(_ context.Context, msg *Message) error, options ...WorkOption) (*Work, error) {
 	return f.Create(topicConfig, processorAdapter{p: p}, options...)
 }
 
 // Create creates a new Work instance.
-func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor, options ...WorkOption) *Work {
-	work := &Work{
-		topicConfig:   topicConfig,
-		kafkaProvider: f.kafkaProvider,
-		processor:     processor,
-		logger:        f.logger,
-		lifecycle:     f.lifecycle,
-		tracer:        getTracer(f.tp),
-		p:             f.p,
+func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor, options ...WorkOption) (*Work, error) {
+	s := WorkSettings{
+		LifecycleHooks:    f.lifecycle,
+		TextMapPropagator: f.p,
 	}
-
 	if topicConfig.DeadLetterTopicConfig != nil {
 		cfg := *topicConfig.DeadLetterTopicConfig
 		if cfg.ClientID == "" {
 			cfg.ClientID = topicConfig.ClientID
 		}
-		options = append(options, WithDeadLetterTopic(cfg))
+		s.DeadLetter = &DeadLetterSettings{Topic: cfg}
+	}
+	for _, option := range options {
+		if option != nil {
+			option(&s)
+		}
 	}
 
-	for _, option := range options {
-		option.apply(work)
+	work := &Work{
+		topicConfig:   topicConfig,
+		kafkaProvider: f.kafkaProvider,
+		processor:     processor,
+		logger:        f.logger,
+		lifecycle:     s.LifecycleHooks,
+		tracer:        getTracer(f.tp),
+		p:             s.TextMapPropagator,
+		disableCb:     s.DisableCircuitBreaker,
+		blb:           busyLoopBreaker{disabled: s.DisableBusyLoopBreaker},
+	}
+	if s.Speedup > 0 {
+		work.poolSize = new(s.Speedup)
+	}
+	if s.CircuitBreakAfter > 0 {
+		work.cbAfter = new(s.CircuitBreakAfter)
+	}
+	if s.CircuitBreakFor > 0 {
+		work.cbFor = new(s.CircuitBreakFor)
+	}
+	for _, onDone := range s.OnDones {
+		if onDone != nil {
+			work.onDones = append(work.onDones, onDone)
+		}
+	}
+	if s.DeadLetter != nil {
+		dltCfg := s.DeadLetter.Topic
+		if dltCfg.ClientID == "" {
+			dltCfg.ClientID = topicConfig.ClientID
+		}
+		if dltCfg.SaslUsername == nil || *dltCfg.SaslUsername == "" {
+			dltCfg.SaslUsername = topicConfig.SaslUsername
+		}
+		if dltCfg.SaslPassword == nil || *dltCfg.SaslPassword == "" {
+			dltCfg.SaslPassword = topicConfig.SaslPassword
+		}
+		validateCfg := dltCfg
+		if err := getDefaultProducerTopicConfig(&validateCfg); err != nil {
+			return nil, fmt.Errorf("invalid dead letter topic config: %w", err)
+		}
+		work.onDones = append(work.onDones, newDLTOnDone(work, DeadLetterSettings{Topic: dltCfg}))
 	}
 
 	poolSize := work.getPoolSize()
 	work.messageBuffer = make(chan struct{}, poolSize)
 
-	cbSetting := gobreaker.Settings{}
+	// A ProcessError with DisableCircuitBreak counts as a success, so it also resets ConsecutiveFailures.
+	cbSetting := gobreaker.Settings{IsSuccessful: shouldNotCircuitBreak}
 
 	if work.disableCb {
 		cbSetting.ReadyToTrip = func(gobreaker.Counts) bool { return false }
@@ -705,7 +745,7 @@ func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor
 			cbSetting.Timeout = *work.cbFor
 		}
 		if work.cbAfter != nil && *work.cbAfter > 0 {
-			cbSetting.ReadyToTrip = func(c gobreaker.Counts) bool { return c.ConsecutiveFailures >= *work.cbAfter }
+			cbSetting.ReadyToTrip = func(c gobreaker.Counts) bool { return uint(c.ConsecutiveFailures) >= *work.cbAfter }
 		}
 		b := cbSetting.Timeout
 		if b == 0 {
@@ -728,9 +768,9 @@ func (f WorkFactory) Create(topicConfig ConsumerTopicConfig, processor processor
 			}
 		}
 	}
-	work.cb = gobreaker.NewTwoStepCircuitBreaker(cbSetting)
+	work.cb = gobreaker.NewTwoStepCircuitBreaker[any](cbSetting)
 
-	return work
+	return work, nil
 }
 
 type busyLoopBreaker struct {
@@ -770,15 +810,20 @@ func (b *busyLoopBreaker) release() {
 	b.waiters = nil
 }
 
-func selectPartitionIndex(key string, isKeyNil bool, partitionCount int) (int, error) {
+// selectPartitionIndex returns the virtual partition for a message key. Messages with the same key go to the same
+// virtual partition, preserving their order; keyless messages are spread at random.
+func selectPartitionIndex(key *string, partitionCount int) (int, error) {
 	if partitionCount <= 0 {
 		return 0, errors.New("partitionCount must be greater than 0")
 	}
-	if isKeyNil {
-		key = uuid.NewString()
+	var seed string
+	if key != nil {
+		seed = *key
+	} else {
+		seed = uuid.NewString()
 	}
 	h := fnv.New32a()
-	_, err := h.Write([]byte(key))
+	_, err := h.Write([]byte(seed))
 	if err != nil {
 		return 0, fmt.Errorf("failed to create partition index from seed string: %w", err)
 	}
@@ -788,11 +833,11 @@ func selectPartitionIndex(key string, isKeyNil bool, partitionCount int) (int, e
 
 // workUnit encapsulates the work being written to a virtual partition. It includes
 // the context passed in that current iteration of fanOut(), the kafka message to be processed and the
-// successFunc callback to be called when the work is done (indicating success or failure)
+// done callback, which reports the processing result to the circuit breaker
 type workUnit struct {
-	ctx         context.Context
-	msg         *Message
-	successFunc func(bool)
+	ctx  context.Context
+	msg  *Message
+	done func(err error)
 }
 
 type spanWrapper struct {
@@ -859,4 +904,12 @@ type processorAdapter struct {
 
 func (a processorAdapter) Process(ctx context.Context, message *Message) error {
 	return a.p(ctx, message)
+}
+
+// derefKey returns *key, or "" for a keyless message.
+func derefKey(key *string) string {
+	if key == nil {
+		return ""
+	}
+	return *key
 }

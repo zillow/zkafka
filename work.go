@@ -210,8 +210,8 @@ func (w *Work) fanOut(ctx context.Context, shutdown <-chan struct{}) error {
 
 	if w.lifecycle.PostReadImmediate != nil {
 		w.lifecycle.PostReadImmediate(ctx, LifecyclePostReadImmediateMeta{
-			Message: msg,
-			Err:     err,
+			Msg: msg,
+			Err: err,
 		})
 	}
 
@@ -231,7 +231,7 @@ func (w *Work) fanOut(ctx context.Context, shutdown <-chan struct{}) error {
 		ctx, err = w.lifecycle.PostRead(ctx, LifecyclePostReadMeta{
 			Topic:   msg.Topic,
 			GroupID: msg.GroupID,
-			Message: msg,
+			Msg:     msg,
 		})
 		if err != nil {
 			w.logger.Warnw(ctx, "Error in post read callback in worker", "offset", msg.Offset, "partition", msg.Partition, "topic", msg.Topic, "groupID", msg.GroupID)

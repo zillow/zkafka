@@ -13,13 +13,13 @@ type LifecyclePostReadMeta struct {
 	Topic   string
 	GroupID string
 	// Message that was read (will be non nil)
-	Message *Message
+	Msg *Message
 }
 
 type LifecyclePostReadImmediateMeta struct {
 	// Message that was read (could be nil)
-	Message *Message
-	Err     error
+	Msg *Message
+	Err error
 }
 
 type LifecyclePreProcessingMeta struct {

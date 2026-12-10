@@ -65,11 +65,11 @@ func (m formatterMarshaler) Unmarshal(req UnmarshalRequest) error {
 // jsonFormatter encodes and decodes messages with encoding/json/v2. FromFormatter(jsonFormatter{})
 // is the marshaler readers, writers, and Message.Decode use when none is set.
 //
-// It starts from encoding/json.DefaultOptionsV1() to preserve encoding/json (v1) wire behavior
+// It starts from encoding/json.DefaultOptionsV1() for encoding/json (v1)-compatible encoding
 // (including numeric nanosecond time.Duration, legacy omitempty semantics, [N]byte as JSON arrays,
 // HTML escaping, nil slices and maps as null, sorted map keys, and case-insensitive field matching
-// without ignoring '_' or '-'), while keeping v2's stricter checks on so invalid UTF-8 and duplicate
-// object names are errors rather than being repaired or overwritten.
+// without ignoring '_' or '-'), with stricter v2 decoding/encoding checks that reject invalid UTF-8
+// and duplicate object names rather than repairing or overwriting them.
 type jsonFormatter struct{}
 
 var jsonOptions = json.JoinOptions(

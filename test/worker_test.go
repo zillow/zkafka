@@ -1276,6 +1276,7 @@ func TestWork_LifecycleHooksCalledForEachItem_Reader(t *testing.T) {
 	require.Equal(t, lhState.preProMeta[0].Topic, topicName)
 	require.Equal(t, lhState.preProMeta[0].GroupID, "xxx")
 	require.Equal(t, lhState.preProMeta[0].VirtualPartitionIndex, 0)
+	require.NotNil(t, lhState.preReadMeta[0].Msg)
 
 	require.Equal(t, lhState.postProMeta[0].Topic, topicName)
 	require.Equal(t, lhState.postProMeta[0].GroupID, "xxx")

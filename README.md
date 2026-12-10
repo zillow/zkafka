@@ -427,7 +427,7 @@ ccfg := ConsumerTopicConfig{
    - Option types are now `func(*<Scope>Settings)` over exported settings structs (`ClientOption`, `ReaderOption`, `WriterOption`, `WriteOption`, `WorkFactoryOption`, `WorkOption`).
    - `WorkFactory.Create` and `WorkFactory.CreateWithFunc` now return `(*Work, error)` so invalid settings (such as dead-letter topic config) fail at construction time.
    - `WorkSettings.Speedup`, `WithSpeedup`, and `WorkSettings.CircuitBreakAfter` now use `uint`.
-   - `LifecyclePreProcessingMeta.Message` was renamed to `Msg`.
+   - `LifecyclePostReadMeta.Message`, `LifecyclePostReadImmediateMeta.Message`, and `LifecyclePreProcessingMeta.Message` were renamed to `Msg`.
 5. **Messages & writes:** `Message.Key` is `*string`, `Message.Value` / `Marshaler` / `DoneFunc` are exported fields, and `Write*` methods take `...WriteOption` (inspectable via `NewWriteSettings`).
 
 See [changelog.md](changelog.md) for the complete v2 → v3 mapping table and release notes.

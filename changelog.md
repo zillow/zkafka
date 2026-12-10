@@ -31,10 +31,11 @@ options become settings structs with unused helpers removed, and the root module
    Precedence is `callback > Marshaler > JSON`. Method values from zfmt formatters (e.g. `Unmarshal: f.Unmarshal`)
    satisfy the callbacks directly.
 5. An unexported `encoding/json/v2` formatter is the default when `Marshaler` and callbacks are nil, starting from
-   `encoding/json.DefaultOptionsV1()` for full `encoding/json` (v1) wire compatibility (numeric nanosecond
+   `encoding/json.DefaultOptionsV1()` for `encoding/json` (v1)-compatible encoding (numeric nanosecond
    `time.Duration`, legacy `omitempty` semantics, `[N]byte` as JSON arrays, HTML escaping, nil slices/maps as `null`,
-   deterministic key ordering, and case-insensitive field matching) while keeping v2's strict UTF-8 and
-   duplicate-name checks. Use `zfmtjson.Formatter{}` if you need an explicit JSON `Formatter` value.
+   deterministic key ordering, and case-insensitive field matching) with stricter decoding/encoding checks that
+   reject invalid UTF-8 and duplicate object member names. Use `zfmtjson.Formatter{}` if you need an explicit JSON
+   `Formatter` value.
 6. The v2 `Formatter`, `SchemaRegistry`, and `SchemaID` fields, `GetFormatter()` / `GetSchemaID()` accessors, and
    `CustomFmt`, `AvroSchemaRegistry`, `ProtoSchemaRegistry`, and `JSONSchemaRegistry` constants are removed. Both topic
    configs gain `Marshaler Marshaler` (deliberately named `Marshaler` rather than `Formatter` so stale v2 Go struct
@@ -80,12 +81,14 @@ options become settings structs with unused helpers removed, and the root module
    - `DisableCircuitBreaker()`, `DisableBusyLoopBreaker()`, `WithDisableBusyLoopBreaker`
    - `WithDeadLetterTopic`, `WithWorkTextMapPropagator`, `WithWorkLifecycleHooks`, `LifecycleHooksOption`
    - `RFormatterOption`, `WFormatterOption`
-4. Renamed remaining helpers for `With`-prefix uniformity and cross-library consistency with `zsqs`:
+4. Renamed remaining helpers for `With`-prefix uniformity:
    - `LoggerOption` → `WithClientLogger`
    - `WithClientTracerProviderOption` → `WithClientTracerProvider`
    - `KafkaGroupPrefixOption` → `WithKafkaGroupPrefix`
-   - `Speedup` → `WithSpeedup` (takes `uint`, was `uint16`)
-5. Renamed `LifecyclePreProcessingMeta.Message` → `Msg` to match `LifecyclePostProcessingMeta.Msg`.
+   - `Speedup` → `WithSpeedup` (takes `uint`, was `uint16`; matches `zsqs`)
+5. Renamed `Message` → `Msg` on `LifecyclePostReadMeta`, `LifecyclePostReadImmediateMeta`, and
+   `LifecyclePreProcessingMeta` so every lifecycle metadata struct uses `Msg` consistently (matching
+   `LifecyclePostProcessingMeta.Msg` and `zsqs`).
 
 ### Messages and writes
 
@@ -152,7 +155,7 @@ cfg := zkafka.ConsumerTopicConfig{ClientID: "svc", GroupID: "g", Topic: "t",
 | `WithHeaders(h)` (struct `WriteOption`) | `WithHeaders(h)` (`WriteOption` = `func(*WriteSettings)`) + `NewWriteSettings(opts...)` | `zkafka` |
 | `Option` | `ClientOption` | `zkafka` |
 | `WorkFactory.Create(...) *Work` / `CreateWithFunc(...) *Work` | `WorkFactory.Create(...) (*Work, error)` / `CreateWithFunc(...) (*Work, error)` | `zkafka` |
-| `LifecyclePreProcessingMeta.Message` | `LifecyclePreProcessingMeta.Msg` | `zkafka` |
+| `LifecyclePostReadMeta.Message` / `LifecyclePostReadImmediateMeta.Message` / `LifecyclePreProcessingMeta.Message` | `Msg` | `zkafka` |
 | `LoggerOption(l)` | `WithClientLogger(l)` | `zkafka` |
 | `WithClientTracerProviderOption(tp)` | `WithClientTracerProvider(tp)` | `zkafka` |
 | `KafkaGroupPrefixOption(p)` | `WithKafkaGroupPrefix(p)` | `zkafka` |

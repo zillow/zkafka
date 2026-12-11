@@ -316,12 +316,7 @@ func Test_RebalanceDoesntCauseDuplicateMessages(t *testing.T) {
 			})
 
 			// wait until processor1 has begun to process messages
-			for {
-				if len(processor1.ProcessedMessages()) > 5 {
-					break
-				}
-				time.Sleep(time.Millisecond)
-			}
+			require.Eventually(t, func() bool { return len(processor1.ProcessedMessages()) > 5 }, 30*time.Second, time.Millisecond)
 
 			t.Log("starting work2")
 			grp.Go(func() error {
@@ -515,12 +510,7 @@ func Test_WithMultipleTopics_RebalanceDoesntCauseDuplicateMessages(t *testing.T)
 			})
 
 			// wait until processor1 has begun to process messages
-			for {
-				if len(processor1.ProcessedMessages()) > 5 {
-					break
-				}
-				time.Sleep(time.Millisecond)
-			}
+			require.Eventually(t, func() bool { return len(processor1.ProcessedMessages()) > 5 }, 30*time.Second, time.Millisecond)
 
 			t.Log("starting work2")
 			wg.Go(func() {
@@ -668,12 +658,7 @@ func Test_WithConcurrentProcessing_RebalanceDoesntCauseDuplicateMessages(t *test
 			})
 
 			// wait until processor1 has begun to process messages
-			for {
-				if len(processor1.ProcessedMessages()) > 5 {
-					break
-				}
-				time.Sleep(time.Millisecond)
-			}
+			require.Eventually(t, func() bool { return len(processor1.ProcessedMessages()) > 5 }, 30*time.Second, time.Millisecond)
 
 			t.Log("starting work2")
 			wg.Go(func() {
@@ -711,7 +696,7 @@ func Test_WithConcurrentProcessing_RebalanceDoesntCauseDuplicateMessages(t *test
 // when another consumer joins the group
 // then a rebalance occurs and the partitions are split between the two and this is reflected in the Assignments call
 //
-// The rebalances are handled during the Poll call under the hood (which is only called while a KReader is in the attempt of Reading.
+// The rebalances are handled during the Poll call under the hood (which is only called while a Reader is in the attempt of Reading.
 // So as we simulate two members of a group we'll need to keep calling from both consumers so the rebalance eventually occurs
 func Test_AssignmentsReflectsConsumerAssignments(t *testing.T) {
 	defer recoverThenFail(t)
@@ -771,19 +756,17 @@ func Test_AssignmentsReflectsConsumerAssignments(t *testing.T) {
 
 	reader1, err := client.Reader(ctx, cTopicCfg1)
 	require.NoError(t, err)
-	r1, ok := reader1.(*zkafka.KReader)
-	require.True(t, ok, "expected reader to be KReader")
+	r1 := reader1
 
 	// create consumer 2 which has its own processor
 	cTopicCfg2 := cTopicCfg1
 	cTopicCfg2.ClientID += "-2"
 	reader2, err := client.Reader(ctx, cTopicCfg2)
 	require.NoError(t, err)
-	r2, ok := reader2.(*zkafka.KReader)
-	require.True(t, ok, "expected reader to be KReader")
+	r2 := reader2
 
 	// a helper method for reading a message and committing if its available (similar to what the work loop would do)
-	readAndCommit := func(t *testing.T, r *zkafka.KReader) *zkafka.Message {
+	readAndCommit := func(t *testing.T, r zkafka.Reader) *zkafka.Message {
 		t.Helper()
 		msg, err := r.Read(context.Background())
 		require.NoError(t, err)
@@ -886,18 +869,14 @@ func Test_UnfinishableWorkDoesntBlockWorkIndefinitely(t *testing.T) {
 
 	reader1, err := client.Reader(ctx, cTopicCfg1)
 	require.NoError(t, err)
-
-	r1, ok := reader1.(*zkafka.KReader)
-	require.True(t, ok, "expected reader to be KReader")
+	r1 := reader1
 
 	// create consumer 2 which has its own processor
 	cTopicCfg2 := cTopicCfg1
 	cTopicCfg2.ClientID += "-2"
 	reader2, err := client.Reader(ctx, cTopicCfg2)
 	require.NoError(t, err)
-
-	r2, ok := reader2.(*zkafka.KReader)
-	require.True(t, ok, "expected reader to be KReader")
+	r2 := reader2
 	defer client.Close()
 
 	// wait until a message is consumed (meaning the consumer has joined the group) but dont commit it
@@ -990,13 +969,8 @@ func Test_KafkaClientsCanWriteToTheirDeadLetterTopic(t *testing.T) {
 	go func() {
 		work.Run(ctx2, nil)
 	}()
-	for {
-		if len(processor.ProcessedMessages()) == 1 {
-			cancel()
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	require.Eventually(t, func() bool { return len(processor.ProcessedMessages()) == 1 }, 30*time.Second, time.Millisecond)
+	cancel()
 
 	dltReader, err := client.Reader(ctx, zkafka.ConsumerTopicConfig{
 		ClientID:          fmt.Sprintf("reader-for-test-%s-%s", t.Name(), uuid.NewString()),

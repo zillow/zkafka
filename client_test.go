@@ -30,11 +30,11 @@ func TestNewClient(t *testing.T) {
 		{
 			name: "empty config",
 			want: &Client{
-				readers:          make(map[string]*KReader),
-				writers:          make(map[string]*KWriter),
+				readers:          make(map[string]*kReader),
+				writers:          make(map[string]*kWriter),
 				logger:           NoopLogger{},
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				producerProvider: newConfluentProducer,
+				consumerProvider: newConfluentConsumer,
 			},
 		},
 		{
@@ -48,11 +48,11 @@ func TestNewClient(t *testing.T) {
 				conf: Config{
 					BootstrapServers: []string{"test"},
 				},
-				readers:          make(map[string]*KReader),
-				writers:          make(map[string]*KWriter),
+				readers:          make(map[string]*kReader),
+				writers:          make(map[string]*kWriter),
 				logger:           NoopLogger{},
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				producerProvider: newConfluentProducer,
+				consumerProvider: newConfluentConsumer,
 			},
 		},
 	}
@@ -122,8 +122,8 @@ func TestClient_Reader(t *testing.T) {
 	defer recoverThenFail(t)
 	type fields struct {
 		conf             Config
-		readers          map[string]*KReader
-		writers          map[string]*KWriter
+		readers          map[string]*kReader
+		writers          map[string]*kWriter
 		logger           Logger
 		producerProvider confluentProducerProvider
 		consumerProvider confluentConsumerProvider
@@ -137,14 +137,14 @@ func TestClient_Reader(t *testing.T) {
 		name    string
 		fields  fields
 		args    args
-		want    *KReader
+		want    *kReader
 		wantErr string
 	}{
 		{
-			name: "create new KReader with overridden Brokers, error from consumer provider",
+			name: "create new kReader with overridden Brokers, error from consumer provider",
 			fields: fields{
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
-				readers:          make(map[string]*KReader),
+				consumerProvider: newConfluentConsumer,
+				readers:          make(map[string]*kReader),
 			},
 			args: args{
 				topicConfig: ConsumerTopicConfig{
@@ -158,13 +158,13 @@ func TestClient_Reader(t *testing.T) {
 			wantErr: "No such configuration property",
 		},
 		{
-			name: "create new KReader with missing topic results in error",
+			name: "create new kReader with missing topic results in error",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {isClosed: true},
 				},
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				consumerProvider: newConfluentConsumer,
 				logger:           NoopLogger{},
 			},
 			args: args{
@@ -175,13 +175,13 @@ func TestClient_Reader(t *testing.T) {
 		},
 
 		{
-			name: "create new KReader for closed KReader",
+			name: "create new kReader for closed kReader",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {isClosed: true},
 				},
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				consumerProvider: newConfluentConsumer,
 				logger:           NoopLogger{},
 			},
 			args: args{
@@ -189,7 +189,7 @@ func TestClient_Reader(t *testing.T) {
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic"},
 				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KReader{
+			want: &kReader{
 				topicConfig: ConsumerTopicConfig{
 					ClientID: "test-config",
 					GroupID:  "group",
@@ -207,13 +207,13 @@ func TestClient_Reader(t *testing.T) {
 			wantErr: "",
 		},
 		{
-			name: "create new KReader for closed KReader with default overrides",
+			name: "create new kReader for closed kReader with default overrides",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {isClosed: true},
 				},
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				consumerProvider: newConfluentConsumer,
 				logger:           NoopLogger{},
 			},
 			args: args{
@@ -221,7 +221,7 @@ func TestClient_Reader(t *testing.T) {
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic", ReadTimeoutMillis: new(10000), ProcessTimeoutMillis: new(10000), SessionTimeoutMillis: new(20000), MaxPollIntervalMillis: new(21000)},
 				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KReader{
+			want: &kReader{
 				topicConfig: ConsumerTopicConfig{
 					ClientID: "test-config",
 					GroupID:  "group",
@@ -249,7 +249,7 @@ func TestClient_Reader(t *testing.T) {
 		{
 			name: "get from cache",
 			fields: fields{
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {},
 				},
 			},
@@ -260,7 +260,7 @@ func TestClient_Reader(t *testing.T) {
 					Topic:    "topic",
 				},
 			},
-			want:    &KReader{},
+			want:    &kReader{},
 			wantErr: "",
 		},
 	}
@@ -281,7 +281,7 @@ func TestClient_Reader(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			gotReader, ok := got.(*KReader)
+			gotReader, ok := got.(*kReader)
 			if err == nil && ok {
 				if gotReader.consumer != nil {
 					t.Cleanup(func() { _ = gotReader.Close() })
@@ -297,8 +297,8 @@ func TestClient_Reader(t *testing.T) {
 func TestClient_Writer(t *testing.T) {
 	type fields struct {
 		conf             Config
-		readers          map[string]*KReader
-		writers          map[string]*KWriter
+		readers          map[string]*kReader
+		writers          map[string]*kWriter
 		logger           Logger
 		producerProvider confluentProducerProvider
 	}
@@ -311,14 +311,14 @@ func TestClient_Writer(t *testing.T) {
 		name    string
 		fields  fields
 		args    args
-		want    *KWriter
+		want    *kWriter
 		wantErr string
 	}{
 		{
-			name: "create new KWriter with overridden Brokers, error from producer provider",
+			name: "create new kWriter with overridden Brokers, error from producer provider",
 			fields: fields{
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
-				writers:          make(map[string]*KWriter),
+				producerProvider: newConfluentProducer,
+				writers:          make(map[string]*kWriter),
 				conf: Config{
 					SaslUsername: new("test-user"),
 					SaslPassword: new("test-password"),
@@ -335,20 +335,20 @@ func TestClient_Writer(t *testing.T) {
 			wantErr: "No such configuration property",
 		},
 		{
-			name: "create new KWriter for closed writer",
+			name: "create new kWriter for closed writer",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				writers: map[string]*KWriter{
+				writers: map[string]*kWriter{
 					"test-id": {isClosed: true},
 				},
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
+				producerProvider: newConfluentProducer,
 				logger:           NoopLogger{},
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
 				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KWriter{
+			want: &kWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
@@ -365,20 +365,20 @@ func TestClient_Writer(t *testing.T) {
 			wantErr: "",
 		},
 		{
-			name: "create new KWriter for closed writer with default overrides",
+			name: "create new kWriter for closed writer with default overrides",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				writers: map[string]*KWriter{
+				writers: map[string]*kWriter{
 					"test-id": {isClosed: true},
 				},
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
+				producerProvider: newConfluentProducer,
 				logger:           NoopLogger{},
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic", LingerMillis: 1, NagleDisable: new(false)},
 				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KWriter{
+			want: &kWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
@@ -411,14 +411,14 @@ func TestClient_Writer(t *testing.T) {
 		{
 			name: "get from cache",
 			fields: fields{
-				writers: map[string]*KWriter{
+				writers: map[string]*kWriter{
 					"test-id-topic": {},
 				},
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
 			},
-			want:    &KWriter{},
+			want:    &kWriter{},
 			wantErr: "",
 		},
 	}
@@ -441,7 +441,7 @@ func TestClient_Writer(t *testing.T) {
 			if got == nil && tt.want == nil {
 				return
 			}
-			gotKWriter := got.(*KWriter)
+			gotKWriter := got.(*kWriter)
 			require.NotNil(t, gotKWriter)
 			if gotKWriter.producer != nil {
 				t.Cleanup(gotKWriter.Close)
@@ -456,10 +456,10 @@ func TestClient_Writer(t *testing.T) {
 
 func TestClient_Close(t *testing.T) {
 	mc := newMockCluster(t)
-	newWriter := func() *KWriter {
+	newWriter := func() *kWriter {
 		w, err := newWriter(writerArgs{
 			cfg:              Config{BootstrapServers: []string{mc.BootstrapServers()}},
-			producerProvider: defaultConfluentProducerProvider{}.NewProducer,
+			producerProvider: newConfluentProducer,
 		})
 		require.NoError(t, err)
 		return w
@@ -467,8 +467,8 @@ func TestClient_Close(t *testing.T) {
 	type fields struct {
 		Mutex   *sync.Mutex
 		conf    Config
-		readers map[string]*KReader
-		writers map[string]*KWriter
+		readers map[string]*kReader
+		writers map[string]*kWriter
 	}
 
 	// a confluent consumer errors if closed twice, which makes the client's close of r1 fail
@@ -488,11 +488,11 @@ func TestClient_Close(t *testing.T) {
 			name:    "with readers/writers => no error",
 			wantErr: true,
 			fields: fields{
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"r1": r1,
 					"r2": r2,
 				},
-				writers: map[string]*KWriter{
+				writers: map[string]*kWriter{
 					"w1": newWriter(),
 					"w2": newWriter(),
 				},

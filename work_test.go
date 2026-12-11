@@ -169,7 +169,7 @@ func TestWork_ShouldCommitMessagesProperly(t *testing.T) {
 
 	l := NoopLogger{}
 
-	r := KReader{
+	r := kReader{
 		tCommitMgr: newTopicCommitMgr(),
 		consumer:   consumer,
 		topicConfig: ConsumerTopicConfig{
@@ -278,7 +278,7 @@ func TestWork_CommitManagerIsEmptyAfterAllProcessingCompletes(t *testing.T) {
 		"test did not complete in expected time")
 	r, err := client.Reader(ctx, topicConfig)
 	require.NoError(t, err)
-	c := r.(*KReader).tCommitMgr.get(topicName)
+	c := r.(*kReader).tCommitMgr.get(topicName)
 
 	for partition := range partitionCount {
 		require.Contains(t, c.partitionToInWork, int32(partition), "expect inwork message map to contain holder for visited partition")
@@ -684,7 +684,7 @@ func (p *fakeProcessor) Process(ctx context.Context, msg *Message) error {
 
 func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
 	t.Run("caller option observes and can modify topicConfig DeadLetterTopicConfig", func(t *testing.T) {
-		mockReader := &KReader{
+		mockReader := &kReader{
 			tCommitMgr:  newTopicCommitMgr(),
 			topicConfig: ConsumerTopicConfig{ReadTimeoutMillis: new(1)},
 			logger:      NoopLogger{},

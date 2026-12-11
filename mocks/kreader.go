@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	_ reader        = (*zkafka.KReader)(nil)
+	_ reader        = (zkafka.Reader)(nil)
 	_ zkafka.Reader = (reader)(nil)
 )
 

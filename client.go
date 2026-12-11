@@ -28,8 +28,8 @@ const instrumentationName = "github.com/zillow/zkafka/v3"
 type Client struct {
 	mu          sync.RWMutex
 	conf        Config
-	readers     map[string]*KReader
-	writers     map[string]*KWriter
+	readers     map[string]*kReader
+	writers     map[string]*kWriter
 	logger      Logger
 	lifecycle   LifecycleHooks
 	groupPrefix string
@@ -56,15 +56,15 @@ func NewClient(conf Config, opts ...ClientOption) *Client {
 
 	c := &Client{
 		conf:             conf,
-		readers:          make(map[string]*KReader),
-		writers:          make(map[string]*KWriter),
+		readers:          make(map[string]*kReader),
+		writers:          make(map[string]*kWriter),
 		logger:           s.Logger,
 		lifecycle:        s.LifecycleHooks,
 		groupPrefix:      s.KafkaGroupPrefix,
 		tp:               s.TracerProvider,
 		p:                s.TextMapPropagator,
-		producerProvider: defaultConfluentProducerProvider{}.NewProducer,
-		consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+		producerProvider: newConfluentProducer,
+		consumerProvider: newConfluentConsumer,
 	}
 	return c
 }

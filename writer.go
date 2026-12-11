@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Writer is the convenient interface for kafka KWriter
+// Writer is the convenient interface for kafka kWriter
 type Writer interface {
 	// Write sends messages to kafka with message key set as nil.
 	// The value arg passed to this method is marshaled by
@@ -31,7 +31,7 @@ type Writer interface {
 }
 
 // static type checking for the convenient Writer interface
-var _ Writer = (*KWriter)(nil)
+var _ Writer = (*kWriter)(nil)
 
 type kafkaProducer interface {
 	Produce(msg *kafka.Message, deliveryChan chan kafka.Event) error
@@ -40,8 +40,8 @@ type kafkaProducer interface {
 
 var _ kafkaProducer = (*kafka.Producer)(nil)
 
-// KWriter is a kafka producer. KWriter should be initialized from the Client to be usable
-type KWriter struct {
+// kWriter is a kafka producer. kWriter should be initialized from the Client to be usable
+type kWriter struct {
 	mu          sync.Mutex
 	producer    kafkaProducer
 	topicConfig ProducerTopicConfig
@@ -70,7 +70,7 @@ type writerArgs struct {
 	opts             []WriterOption
 }
 
-func newWriter(args writerArgs) (*KWriter, error) {
+func newWriter(args writerArgs) (*kWriter, error) {
 	conf := args.cfg
 	topicConfig := args.pCfg
 	producer := args.producerProvider
@@ -99,7 +99,7 @@ func newWriter(args writerArgs) (*KWriter, error) {
 		}
 	}
 
-	w := &KWriter{
+	w := &kWriter{
 		producer:    p,
 		topicConfig: topicConfig,
 		marshaler:   resolveMarshaler(s.Marshaler, s.Marshal, nil),
@@ -117,14 +117,14 @@ func newWriter(args writerArgs) (*KWriter, error) {
 // Write sends messages to kafka with message key set as nil.
 // The value arg passed to this method is marshaled by
 // the configured marshaler and used as the kafka message's value
-func (w *KWriter) Write(ctx context.Context, value any, opts ...WriteOption) (Response, error) {
+func (w *kWriter) Write(ctx context.Context, value any, opts ...WriteOption) (Response, error) {
 	return w.write(ctx, keyValuePair{value: value}, opts...)
 }
 
 // WriteKey send message to kafka with a defined keys.
 // The value arg passed to this method is marshaled by
 // the configured marshaler and used as the kafka message's value
-func (w *KWriter) WriteKey(ctx context.Context, key string, value any, opts ...WriteOption) (Response, error) {
+func (w *kWriter) WriteKey(ctx context.Context, key string, value any, opts ...WriteOption) (Response, error) {
 	return w.write(ctx, keyValuePair{
 		key:   &key,
 		value: value,
@@ -135,7 +135,7 @@ func (w *KWriter) WriteKey(ctx context.Context, key string, value any, opts ...W
 // WriteRaw raw doesn't use a marshaler to marshal the value data and instead takes the bytes as is and places them
 // as the value for the kafka message
 // It's convenient for forwarding message in dead letter operations.
-func (w *KWriter) WriteRaw(ctx context.Context, key *string, value []byte, opts ...WriteOption) (Response, error) {
+func (w *kWriter) WriteRaw(ctx context.Context, key *string, value []byte, opts ...WriteOption) (Response, error) {
 	kafkaMessage := makeProducerMessageRaw(ctx, w.topicConfig.Topic, key, value)
 	NewWriteSettings(opts...).apply(&kafkaMessage)
 	if w.lifecycle.PreWrite != nil {
@@ -180,7 +180,7 @@ func (w *KWriter) WriteRaw(ctx context.Context, key *string, value []byte, opts 
 	return Response{Partition: m.TopicPartition.Partition, Offset: int64(m.TopicPartition.Offset)}, nil
 }
 
-func (w *KWriter) lifecyclePostAck(ctx context.Context, begin time.Time) {
+func (w *kWriter) lifecyclePostAck(ctx context.Context, begin time.Time) {
 	if w.lifecycle.PostAck != nil {
 		lcMeta := LifecyclePostAckMeta{
 			Topic:       w.topicConfig.Topic,
@@ -193,7 +193,7 @@ func (w *KWriter) lifecyclePostAck(ctx context.Context, begin time.Time) {
 	}
 }
 
-func (w *KWriter) startSpan(ctx context.Context, msg *kafka.Message) spanWrapper {
+func (w *kWriter) startSpan(ctx context.Context, msg *kafka.Message) spanWrapper {
 	if msg == nil || w.tracer == nil {
 		return spanWrapper{}
 	}
@@ -225,7 +225,7 @@ func (w *KWriter) startSpan(ctx context.Context, msg *kafka.Message) spanWrapper
 	return spanWrapper{span: span}
 }
 
-func (w *KWriter) write(ctx context.Context, msg keyValuePair, opts ...WriteOption) (Response, error) {
+func (w *kWriter) write(ctx context.Context, msg keyValuePair, opts ...WriteOption) (Response, error) {
 	value, err := w.marshal(ctx, msg.value)
 	if err != nil {
 		return Response{}, err
@@ -234,7 +234,7 @@ func (w *KWriter) write(ctx context.Context, msg keyValuePair, opts ...WriteOpti
 	return w.WriteRaw(ctx, msg.key, value, opts...)
 }
 
-func (w *KWriter) marshal(_ context.Context, value any) ([]byte, error) {
+func (w *kWriter) marshal(_ context.Context, value any) ([]byte, error) {
 	if w.marshaler == nil {
 		return nil, errors.New("no marshaler configured for writer")
 	}
@@ -245,7 +245,7 @@ func (w *KWriter) marshal(_ context.Context, value any) ([]byte, error) {
 }
 
 // Close terminates the writer gracefully and mark it as closed
-func (w *KWriter) Close() {
+func (w *kWriter) Close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.producer.Close()
@@ -259,7 +259,7 @@ type WriterSettings struct {
 	DisableTracePropagation bool
 }
 
-// WriterOption is a function that modifies the KWriter configuration.
+// WriterOption is a function that modifies the kWriter configuration.
 type WriterOption func(*WriterSettings)
 
 // WriteSettings holds the options of a single write, built from the WriteOption functions passed to

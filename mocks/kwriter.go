@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	_ writer        = (*zkafka.KWriter)(nil)
+	_ writer        = (zkafka.Writer)(nil)
 	_ zkafka.Writer = (writer)(nil)
 )
 

@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newMockClusterReader builds a KReader around a real confluent consumer pointed at mc, closed when the test ends.
-func newMockClusterReader(t *testing.T, mc *kafka.MockCluster, topicConfig ConsumerTopicConfig, l Logger) *KReader {
+// newMockClusterReader builds a kReader around a real confluent consumer pointed at mc, closed when the test ends.
+func newMockClusterReader(t *testing.T, mc *kafka.MockCluster, topicConfig ConsumerTopicConfig, l Logger) *kReader {
 	t.Helper()
 	if topicConfig.ReadTimeoutMillis == nil {
 		topicConfig.ReadTimeoutMillis = new(100)
@@ -23,7 +23,7 @@ func newMockClusterReader(t *testing.T, mc *kafka.MockCluster, topicConfig Consu
 	r, err := newReader(readerArgs{
 		cfg:              Config{BootstrapServers: []string{mc.BootstrapServers()}},
 		cCfg:             topicConfig,
-		consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+		consumerProvider: newConfluentConsumer,
 		marshaler:        topicConfig.Marshaler,
 		l:                l,
 	})
@@ -115,7 +115,7 @@ func TestReader_ReadWhenConnectionIsClosed(t *testing.T) {
 	require.NoError(t, r.Close())
 	_, err := r.Read(t.Context())
 
-	require.Error(t, err, "KReader.Read() message should return error due to connection lost")
+	require.Error(t, err, "kReader.Read() message should return error due to connection lost")
 }
 
 func Test_newReader(t *testing.T) {
@@ -153,7 +153,7 @@ func Test_newReader(t *testing.T) {
 			r, err := newReader(readerArgs{
 				cfg:              tt.conf,
 				cCfg:             tt.topicConfig,
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				consumerProvider: newConfluentConsumer,
 				l:                &NoopLogger{},
 			})
 			if tt.wantErr {
@@ -243,7 +243,7 @@ func Test_ProcessMessage_SetError(t *testing.T) {
 	msg := readOne(t, r)
 	msg.Done()
 
-	consumer := r.(*KReader).consumer.(*kafka.Consumer)
+	consumer := r.(*kReader).consumer.(*kafka.Consumer)
 	_, err = consumer.Commit()
 	require.NoError(t, err)
 	committed, err := consumer.Committed([]kafka.TopicPartition{{Topic: &topic, Partition: msg.Partition}}, 5000)
@@ -266,7 +266,7 @@ func TestReader_Close(t *testing.T) {
 	r := newMockClusterReader(t, newMockCluster(t), ConsumerTopicConfig{Topic: "topic"}, NoopLogger{})
 
 	require.NoError(t, r.Close())
-	require.True(t, r.isClosed, "KReader.Close() should have been closed")
+	require.True(t, r.isClosed, "kReader.Close() should have been closed")
 }
 
 // assignmentLostConsumer is a kafkaConsumer whose only usable method is AssignmentLost: a mock cluster can't lose a
@@ -284,7 +284,7 @@ func (c *assignmentLostConsumer) AssignmentLost() bool {
 
 func TestKReader_getRebalanceCb_RevokedPartitionsWhenAssignedLostDoesntErrorDuringStandardExecution(t *testing.T) {
 	consumer := &assignmentLostConsumer{lost: true}
-	r := &KReader{consumer: consumer, logger: NoopLogger{}}
+	r := &kReader{consumer: consumer, logger: NoopLogger{}}
 
 	err := r.getRebalanceCb()(nil, kafka.RevokedPartitions{})
 
@@ -294,7 +294,7 @@ func TestKReader_getRebalanceCb_RevokedPartitionsWhenAssignedLostDoesntErrorDuri
 
 func TestKReader_getRebalanceCb_RevokedPartitionsWhenAssignedNotLostDoesntErrorDuringStandardExecution(t *testing.T) {
 	consumer := &assignmentLostConsumer{lost: false}
-	r := &KReader{consumer: consumer, logger: NoopLogger{}}
+	r := &kReader{consumer: consumer, logger: NoopLogger{}}
 
 	err := r.getRebalanceCb()(nil, kafka.RevokedPartitions{})
 
@@ -304,7 +304,7 @@ func TestKReader_getRebalanceCb_RevokedPartitionsWhenAssignedNotLostDoesntErrorD
 
 func TestKReader_getRebalanceCb_RecognizedKafkaErrorOccursDuringNonRebalanceCbEvent(t *testing.T) {
 	consumer := &assignmentLostConsumer{}
-	r := &KReader{consumer: consumer, logger: NoopLogger{}}
+	r := &kReader{consumer: consumer, logger: NoopLogger{}}
 
 	err := r.getRebalanceCb()(nil, kafka.PartitionEOF{})
 

@@ -53,7 +53,7 @@ func TestWriter_Write(t *testing.T) {
 }
 
 func TestWriter_Write_NoMarshalerReturnsError(t *testing.T) {
-	w := &KWriter{logger: NoopLogger{}}
+	w := &kWriter{logger: NoopLogger{}}
 
 	_, err := w.Write(t.Context(), "1")
 
@@ -268,7 +268,7 @@ func TestWriter_Close(t *testing.T) {
 
 	w.Close()
 
-	require.True(t, w.(*KWriter).isClosed, "KWriter.Close() should have been closed")
+	require.True(t, w.(*kWriter).isClosed, "kWriter.Close() should have been closed")
 }
 
 func Test_newWriter(t *testing.T) {
@@ -306,7 +306,7 @@ func Test_newWriter(t *testing.T) {
 			w, err := newWriter(writerArgs{
 				cfg:              tt.conf,
 				pCfg:             tt.topicConfig,
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
+				producerProvider: newConfluentProducer,
 			})
 			if tt.wantErr {
 				require.Error(t, err, "expected error for newWriter()")
@@ -321,7 +321,7 @@ func Test_newWriter(t *testing.T) {
 
 func TestWriter_WithOptions(t *testing.T) {
 	defer recoverThenFail(t)
-	w := &KWriter{}
+	w := &kWriter{}
 	require.Nil(t, w.marshaler, "expected nil marshaler")
 
 	settings := WriterSettings{}

@@ -14,14 +14,16 @@ import (
 
 //// go:generate mockgen -destination=./mocks/mock_metrics.go -source=reader.go
 
-// Reader is the convenient interface for kafka KReader
+// Reader is the convenient interface for kafka kReader
 type Reader interface {
 	Read(ctx context.Context) (*Message, error)
 	Close() error
+	// Assignments returns the topic partitions currently assigned to the reader.
+	Assignments(ctx context.Context) ([]Assignment, error)
 }
 
 // static type checking for the convenient Reader interface
-var _ Reader = (*KReader)(nil)
+var _ Reader = (*kReader)(nil)
 
 type kafkaConsumer interface {
 	SubscribeTopics(topics []string, rebalanceCb kafka.RebalanceCb) error
@@ -35,9 +37,9 @@ type kafkaConsumer interface {
 
 var _ kafkaConsumer = (*kafka.Consumer)(nil)
 
-// KReader is a Reader implementation which allows for the subscription to multiple topics. It provides methods
+// kReader is a Reader implementation which allows for the subscription to multiple topics. It provides methods
 // for consuming messages from its subscribed topics and assigned partitions.
-type KReader struct {
+type kReader struct {
 	consumer    kafkaConsumer
 	topicConfig ConsumerTopicConfig
 	isClosed    bool
@@ -62,7 +64,7 @@ type readerArgs struct {
 }
 
 // newReader makes a new reader based on the configurations
-func newReader(args readerArgs) (*KReader, error) {
+func newReader(args readerArgs) (*kReader, error) {
 	conf := args.cfg
 	topicConfig := args.cCfg
 	prefix := args.prefix
@@ -92,7 +94,7 @@ func newReader(args readerArgs) (*KReader, error) {
 		}
 	}
 
-	r := &KReader{
+	r := &kReader{
 		consumer:    consumer,
 		topicConfig: topicConfig,
 		marshaler:   resolveMarshaler(s.Marshaler, nil, s.Unmarshal),
@@ -105,7 +107,7 @@ func newReader(args readerArgs) (*KReader, error) {
 
 // Read consumes a single message at a time. Blocks until a message is returned or some
 // non-fatal error occurs in which case a nil message is returned
-func (r *KReader) Read(ctx context.Context) (*Message, error) {
+func (r *kReader) Read(ctx context.Context) (*Message, error) {
 	r.once.Do(func() {
 		rebalanceCb := r.getRebalanceCb()
 		err := r.consumer.SubscribeTopics(r.topicConfig.topics(), rebalanceCb)
@@ -141,7 +143,7 @@ func (r *KReader) Read(ctx context.Context) (*Message, error) {
 // Close terminates the consumer. This will gracefully unsubscribe
 // the consumer from the kafka topic (which includes properly
 // revoking the assigned partitions)
-func (r *KReader) Close() error {
+func (r *kReader) Close() error {
 	if r.isClosed {
 		return nil
 	}
@@ -154,7 +156,7 @@ func (r *KReader) Close() error {
 }
 
 // Assignments returns the current partition assignments for the kafka consumer
-func (r *KReader) Assignments(_ context.Context) ([]Assignment, error) {
+func (r *kReader) Assignments(_ context.Context) ([]Assignment, error) {
 	assignments, err := r.consumer.Assignment()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get assignments: %w", err)
@@ -172,14 +174,14 @@ func (r *KReader) Assignments(_ context.Context) ([]Assignment, error) {
 	return topicPartitions, nil
 }
 
-func (r *KReader) removeInWork(offset kafka.TopicPartition) {
+func (r *kReader) removeInWork(offset kafka.TopicPartition) {
 	topicName := getTopicName(offset.Topic)
 	c := r.tCommitMgr.get(topicName)
 	c.RemoveInWork(offset)
 }
 
 // mapMessage is responsible for mapping the confluent kafka.Message to a zkafka.Message.
-func (r *KReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
+func (r *kReader) mapMessage(_ context.Context, msg kafka.Message) *Message {
 	headerMap := headers(msg)
 
 	topicName := getTopicName(msg.TopicPartition.Topic)
@@ -248,7 +250,7 @@ func messageKey(key []byte) *string {
 //
 // This is part of the commit management strategy per guidance here https://docs.confluent.io/platform/current/clients/consumer.html#offset-management
 // commit when partitions are revoked
-func (r *KReader) getRebalanceCb() kafka.RebalanceCb {
+func (r *kReader) getRebalanceCb() kafka.RebalanceCb {
 	ctx := context.Background()
 	rebalanceCb := func(_ *kafka.Consumer, event kafka.Event) error {
 		switch e := event.(type) {
@@ -327,7 +329,7 @@ type ReaderSettings struct {
 	Unmarshal func(data []byte, v any) error
 }
 
-// ReaderOption is a function that modifies the KReader configuration.
+// ReaderOption is a function that modifies the kReader configuration.
 type ReaderOption func(*ReaderSettings)
 
 type TopicPartition struct {

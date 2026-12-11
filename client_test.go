@@ -7,13 +7,10 @@ import (
 	"runtime/debug"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/require"
-	mock_confluent "github.com/zillow/zkafka/v3/mocks/confluent"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
@@ -33,11 +30,11 @@ func TestNewClient(t *testing.T) {
 		{
 			name: "empty config",
 			want: &Client{
-				readers:          make(map[string]*KReader),
-				writers:          make(map[string]*KWriter),
+				readers:          make(map[string]*kReader),
+				writers:          make(map[string]*kWriter),
 				logger:           NoopLogger{},
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				producerProvider: newConfluentProducer,
+				consumerProvider: newConfluentConsumer,
 			},
 		},
 		{
@@ -51,11 +48,11 @@ func TestNewClient(t *testing.T) {
 				conf: Config{
 					BootstrapServers: []string{"test"},
 				},
-				readers:          make(map[string]*KReader),
-				writers:          make(map[string]*KWriter),
+				readers:          make(map[string]*kReader),
+				writers:          make(map[string]*kWriter),
 				logger:           NoopLogger{},
-				producerProvider: defaultConfluentProducerProvider{}.NewProducer,
-				consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
+				producerProvider: newConfluentProducer,
+				consumerProvider: newConfluentConsumer,
 			},
 		},
 	}
@@ -125,8 +122,8 @@ func TestClient_Reader(t *testing.T) {
 	defer recoverThenFail(t)
 	type fields struct {
 		conf             Config
-		readers          map[string]*KReader
-		writers          map[string]*KWriter
+		readers          map[string]*kReader
+		writers          map[string]*kWriter
 		logger           Logger
 		producerProvider confluentProducerProvider
 		consumerProvider confluentConsumerProvider
@@ -140,14 +137,14 @@ func TestClient_Reader(t *testing.T) {
 		name    string
 		fields  fields
 		args    args
-		want    *KReader
+		want    *kReader
 		wantErr string
 	}{
 		{
-			name: "create new KReader with overridden Brokers, error from consumer provider",
+			name: "create new kReader with overridden Brokers, error from consumer provider",
 			fields: fields{
-				consumerProvider: mockConfluentConsumerProvider{err: true}.NewConsumer,
-				readers:          make(map[string]*KReader),
+				consumerProvider: newConfluentConsumer,
+				readers:          make(map[string]*kReader),
 			},
 			args: args{
 				topicConfig: ConsumerTopicConfig{
@@ -155,18 +152,19 @@ func TestClient_Reader(t *testing.T) {
 					GroupID:          "group",
 					Topic:            "topic",
 					BootstrapServers: []string{"remotehost:8080"},
+					AdditionalProps:  map[string]any{"not.a.real.property": 1},
 				},
 			},
-			wantErr: "fake error",
+			wantErr: "No such configuration property",
 		},
 		{
-			name: "create new KReader with missing topic results in error",
+			name: "create new kReader with missing topic results in error",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {isClosed: true},
 				},
-				consumerProvider: mockConfluentConsumerProvider{c: MockKafkaConsumer{ID: "stew"}}.NewConsumer,
+				consumerProvider: newConfluentConsumer,
 				logger:           NoopLogger{},
 			},
 			args: args{
@@ -177,13 +175,13 @@ func TestClient_Reader(t *testing.T) {
 		},
 
 		{
-			name: "create new KReader for closed KReader",
+			name: "create new kReader for closed kReader",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {isClosed: true},
 				},
-				consumerProvider: mockConfluentConsumerProvider{c: MockKafkaConsumer{ID: "stew"}}.NewConsumer,
+				consumerProvider: newConfluentConsumer,
 				logger:           NoopLogger{},
 			},
 			args: args{
@@ -191,8 +189,7 @@ func TestClient_Reader(t *testing.T) {
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic"},
 				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KReader{
-				consumer: MockKafkaConsumer{ID: "stew"},
+			want: &kReader{
 				topicConfig: ConsumerTopicConfig{
 					ClientID: "test-config",
 					GroupID:  "group",
@@ -210,13 +207,13 @@ func TestClient_Reader(t *testing.T) {
 			wantErr: "",
 		},
 		{
-			name: "create new KReader for closed KReader with default overrides",
+			name: "create new kReader for closed kReader with default overrides",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {isClosed: true},
 				},
-				consumerProvider: mockConfluentConsumerProvider{c: MockKafkaConsumer{ID: "stew"}}.NewConsumer,
+				consumerProvider: newConfluentConsumer,
 				logger:           NoopLogger{},
 			},
 			args: args{
@@ -224,8 +221,7 @@ func TestClient_Reader(t *testing.T) {
 				topicConfig: ConsumerTopicConfig{ClientID: "test-config", GroupID: "group", Topic: "topic", ReadTimeoutMillis: new(10000), ProcessTimeoutMillis: new(10000), SessionTimeoutMillis: new(20000), MaxPollIntervalMillis: new(21000)},
 				opts:        []ReaderOption{func(s *ReaderSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KReader{
-				consumer: MockKafkaConsumer{ID: "stew"},
+			want: &kReader{
 				topicConfig: ConsumerTopicConfig{
 					ClientID: "test-config",
 					GroupID:  "group",
@@ -253,7 +249,7 @@ func TestClient_Reader(t *testing.T) {
 		{
 			name: "get from cache",
 			fields: fields{
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"test-config": {},
 				},
 			},
@@ -264,7 +260,7 @@ func TestClient_Reader(t *testing.T) {
 					Topic:    "topic",
 				},
 			},
-			want:    &KReader{},
+			want:    &kReader{},
 			wantErr: "",
 		},
 	}
@@ -285,16 +281,12 @@ func TestClient_Reader(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			gotReader, ok := got.(*KReader)
+			gotReader, ok := got.(*kReader)
 			if err == nil && ok {
-
-				assertEqual(t, gotReader.topicConfig, tt.want.topicConfig)
-				a, aOk := tt.want.consumer.(MockKafkaConsumer)
-
-				b, bOk := gotReader.consumer.(MockKafkaConsumer)
-				if aOk && bOk {
-					assertEqual(t, a, b, cmpopts.IgnoreUnexported(MockKafkaConsumer{}))
+				if gotReader.consumer != nil {
+					t.Cleanup(func() { _ = gotReader.Close() })
 				}
+				assertEqual(t, gotReader.topicConfig, tt.want.topicConfig)
 				assertEqual(t, gotReader.logger, tt.want.logger)
 				assertEqual(t, gotReader.marshaler, tt.want.marshaler)
 			}
@@ -305,8 +297,8 @@ func TestClient_Reader(t *testing.T) {
 func TestClient_Writer(t *testing.T) {
 	type fields struct {
 		conf             Config
-		readers          map[string]*KReader
-		writers          map[string]*KWriter
+		readers          map[string]*kReader
+		writers          map[string]*kWriter
 		logger           Logger
 		producerProvider confluentProducerProvider
 	}
@@ -319,14 +311,14 @@ func TestClient_Writer(t *testing.T) {
 		name    string
 		fields  fields
 		args    args
-		want    *KWriter
+		want    *kWriter
 		wantErr string
 	}{
 		{
-			name: "create new KWriter with overridden Brokers, error from producer provider",
+			name: "create new kWriter with overridden Brokers, error from producer provider",
 			fields: fields{
-				producerProvider: mockConfluentProducerProvider{err: true}.NewProducer,
-				writers:          make(map[string]*KWriter),
+				producerProvider: newConfluentProducer,
+				writers:          make(map[string]*kWriter),
 				conf: Config{
 					SaslUsername: new("test-user"),
 					SaslPassword: new("test-password"),
@@ -337,25 +329,26 @@ func TestClient_Writer(t *testing.T) {
 					ClientID:         "test-id",
 					Topic:            "topic",
 					BootstrapServers: []string{"remotehost:8080"},
+					AdditionalProps:  map[string]any{"not.a.real.property": 1},
 				},
 			},
-			wantErr: "fake error",
+			wantErr: "No such configuration property",
 		},
 		{
-			name: "create new KWriter for closed writer",
+			name: "create new kWriter for closed writer",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				writers: map[string]*KWriter{
+				writers: map[string]*kWriter{
 					"test-id": {isClosed: true},
 				},
-				producerProvider: mockConfluentProducerProvider{}.NewProducer,
+				producerProvider: newConfluentProducer,
 				logger:           NoopLogger{},
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
 				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KWriter{
+			want: &kWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
@@ -372,20 +365,20 @@ func TestClient_Writer(t *testing.T) {
 			wantErr: "",
 		},
 		{
-			name: "create new KWriter for closed writer with default overrides",
+			name: "create new kWriter for closed writer with default overrides",
 			fields: fields{
 				conf: Config{BootstrapServers: []string{"localhost:9092"}},
-				writers: map[string]*KWriter{
+				writers: map[string]*kWriter{
 					"test-id": {isClosed: true},
 				},
-				producerProvider: mockConfluentProducerProvider{}.NewProducer,
+				producerProvider: newConfluentProducer,
 				logger:           NoopLogger{},
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic", LingerMillis: 1, NagleDisable: new(false)},
 				opts:        []WriterOption{func(s *WriterSettings) { s.Marshaler = FromFormatter(stringFormatter{}) }},
 			},
-			want: &KWriter{
+			want: &kWriter{
 				topicConfig: ProducerTopicConfig{
 					ClientID: "test-id",
 					Topic:    "topic",
@@ -418,14 +411,14 @@ func TestClient_Writer(t *testing.T) {
 		{
 			name: "get from cache",
 			fields: fields{
-				writers: map[string]*KWriter{
+				writers: map[string]*kWriter{
 					"test-id-topic": {},
 				},
 			},
 			args: args{
 				topicConfig: ProducerTopicConfig{ClientID: "test-id", Topic: "topic"},
 			},
-			want:    &KWriter{},
+			want:    &kWriter{},
 			wantErr: "",
 		},
 	}
@@ -448,8 +441,11 @@ func TestClient_Writer(t *testing.T) {
 			if got == nil && tt.want == nil {
 				return
 			}
-			gotKWriter := got.(*KWriter)
+			gotKWriter := got.(*kWriter)
 			require.NotNil(t, gotKWriter)
+			if gotKWriter.producer != nil {
+				t.Cleanup(gotKWriter.Close)
+			}
 
 			assertEqual(t, gotKWriter.topicConfig, tt.want.topicConfig)
 			assertEqual(t, gotKWriter.logger, tt.want.logger)
@@ -459,38 +455,26 @@ func TestClient_Writer(t *testing.T) {
 }
 
 func TestClient_Close(t *testing.T) {
-	p := MockKafkaProducer{ID: "d"}
-	mockConsumer := MockKafkaConsumer{ID: "a", errClose: errors.New("error")}
+	mc := newMockCluster(t)
+	newWriter := func() *kWriter {
+		w, err := newWriter(writerArgs{
+			cfg:              Config{BootstrapServers: []string{mc.BootstrapServers()}},
+			producerProvider: newConfluentProducer,
+		})
+		require.NoError(t, err)
+		return w
+	}
 	type fields struct {
 		Mutex   *sync.Mutex
 		conf    Config
-		readers map[string]*KReader
-		writers map[string]*KWriter
+		readers map[string]*kReader
+		writers map[string]*kWriter
 	}
 
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	r1, err := newReader(readerArgs{
-		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
-		cCfg: ConsumerTopicConfig{
-			Marshaler: FromFormatter(stringFormatter{}),
-		},
-		consumerProvider: m,
-		marshaler:        FromFormatter(stringFormatter{}),
-		l:                &NoopLogger{},
-	})
-	require.NoError(t, err)
-	r2, err := newReader(readerArgs{
-		cfg: Config{BootstrapServers: []string{"localhost:9092"}},
-		cCfg: ConsumerTopicConfig{
-			Marshaler: FromFormatter(stringFormatter{}),
-		},
-		consumerProvider: m,
-		marshaler:        FromFormatter(stringFormatter{}),
-		l:                &NoopLogger{},
-	})
-	require.NoError(t, err)
+	// a confluent consumer errors if closed twice, which makes the client's close of r1 fail
+	r1 := newMockClusterReader(t, mc, ConsumerTopicConfig{Topic: "topic"}, NoopLogger{})
+	require.NoError(t, r1.consumer.Close())
+	r2 := newMockClusterReader(t, mc, ConsumerTopicConfig{Topic: "topic"}, NoopLogger{})
 	tests := []struct {
 		name    string
 		wantErr bool
@@ -504,13 +488,13 @@ func TestClient_Close(t *testing.T) {
 			name:    "with readers/writers => no error",
 			wantErr: true,
 			fields: fields{
-				readers: map[string]*KReader{
+				readers: map[string]*kReader{
 					"r1": r1,
 					"r2": r2,
 				},
-				writers: map[string]*KWriter{
-					"w1": {producer: p},
-					"w2": {producer: p},
+				writers: map[string]*kWriter{
+					"w1": newWriter(),
+					"w2": newWriter(),
 				},
 			},
 		},
@@ -537,119 +521,6 @@ func TestClient_Close(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestClient_ConsumerProviderOptionAllowsForInjectionOfCustomConsumer(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	cfg := Config{}
-	ccfg := ConsumerTopicConfig{
-		ClientID:         "test-id",
-		GroupID:          "group",
-		Topic:            "topic",
-		BootstrapServers: []string{"remotehost:8080"},
-	}
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).MaxTimes(1)
-	mockConsumer.EXPECT().ReadMessage(gomock.Any()).Return(&kafka.Message{
-		Key: []byte("hello"),
-	}, nil).AnyTimes()
-	mockConsumer.EXPECT().Close().MaxTimes(1)
-
-	c := NewClient(cfg,
-		WithConsumerProvider(func(config map[string]any) (KafkaConsumer, error) {
-			return mockConfluentConsumerProvider{
-				c: mockConsumer,
-			}.NewConsumer(nil)
-		}),
-	)
-
-	reader, err := c.Reader(context.Background(), ccfg)
-	require.NoError(t, err)
-
-	msg, err := reader.Read(context.Background())
-	require.NoError(t, err)
-	require.Equal(t, new("hello"), msg.Key)
-}
-
-type mockConfluentConsumerProvider struct {
-	c   KafkaConsumer
-	err bool
-}
-
-func (p mockConfluentConsumerProvider) NewConsumer(_ kafka.ConfigMap) (KafkaConsumer, error) {
-	err := errors.New("fake error")
-	if !p.err {
-		err = nil
-	}
-	return p.c, err
-}
-
-type mockConfluentProducerProvider struct {
-	c   KafkaProducer
-	err bool
-}
-
-func (p mockConfluentProducerProvider) NewProducer(_ kafka.ConfigMap) (KafkaProducer, error) {
-	err := errors.New("fake error")
-	if !p.err {
-		err = nil
-	}
-	return p.c, err
-}
-
-var _ KafkaConsumer = (*MockKafkaConsumer)(nil)
-
-type MockKafkaConsumer struct {
-	ID       string
-	err      error
-	errClose error
-}
-
-func (m MockKafkaConsumer) SubscribeTopics(_ []string, _ kafka.RebalanceCb) error {
-	return m.err
-}
-
-func (MockKafkaConsumer) Commit() ([]kafka.TopicPartition, error) {
-	return nil, nil
-}
-
-func (MockKafkaConsumer) StoreOffsets(_ []kafka.TopicPartition) ([]kafka.TopicPartition, error) {
-	return nil, nil
-}
-
-func (m MockKafkaConsumer) ReadMessage(_ time.Duration) (*kafka.Message, error) {
-	return nil, nil
-}
-
-func (m MockKafkaConsumer) Close() error {
-	return m.errClose
-}
-
-func (m MockKafkaConsumer) Assignment() (partitions []kafka.TopicPartition, err error) {
-	return nil, nil
-}
-
-func (m MockKafkaConsumer) Seek(partition kafka.TopicPartition, timeoutMs int) error {
-	return nil
-}
-
-func (m MockKafkaConsumer) AssignmentLost() bool {
-	return false
-}
-
-type MockKafkaProducer struct {
-	ID  string
-	err error
-}
-
-func (m MockKafkaProducer) Produce(_ *kafka.Message, _ chan kafka.Event) error {
-	return m.err
-}
-
-func (m MockKafkaProducer) Close() {
 }
 
 func Test_makeConfig_Consumer(t *testing.T) {
@@ -1154,94 +1025,65 @@ func recoverThenFail(t *testing.T) {
 }
 
 func TestClient_ReaderWriter_PerDirectionCallbacksAndSettingsOverrides(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+	t.Parallel()
+	mc := newMockCluster(t)
+	c := newMockClusterClient(t, mc)
 
-	var produced []byte
-	mockProd := mock_confluent.NewMockKafkaProducer(ctrl)
-	mockProd.EXPECT().Produce(gomock.Any(), gomock.Any()).DoAndReturn(func(msg *kafka.Message, dc chan kafka.Event) error {
-		produced = append([]byte(nil), msg.Value...)
-		go func() { dc <- msg }()
-		return nil
-	}).Times(2)
-	mockProd.EXPECT().Close().AnyTimes()
+	t.Run("TopicConfig Marshal/Unmarshal callbacks override Marshaler", func(t *testing.T) {
+		t.Parallel()
+		topic := newMockTopic(t, mc, 1)
+		w, err := c.Writer(t.Context(), ProducerTopicConfig{
+			ClientID:  "w1",
+			Topic:     topic,
+			Marshaler: FromFormatter(jsonFormatter{}),
+			Marshal: func(v any) ([]byte, error) {
+				return []byte("cb:" + v.(string)), nil
+			},
+		})
+		require.NoError(t, err)
+		_, err = w.Write(t.Context(), "hello")
+		require.NoError(t, err)
 
-	mockCons := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockCons.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).AnyTimes()
-	mockCons.EXPECT().ReadMessage(gomock.Any()).DoAndReturn(func(time.Duration) (*kafka.Message, error) {
-		return &kafka.Message{
-			TopicPartition: kafka.TopicPartition{Topic: new("cb-topic")},
-			Value:          produced,
-		}, nil
-	}).Times(2)
-	mockCons.EXPECT().Close().AnyTimes()
-
-	c := NewClient(
-		Config{BootstrapServers: []string{"localhost:9092"}},
-		WithProducerProvider(func(map[string]any) (KafkaProducer, error) { return mockProd, nil }),
-		WithConsumerProvider(func(map[string]any) (KafkaConsumer, error) { return mockCons, nil }),
-	)
-	defer func() { require.NoError(t, c.Close()) }()
-
-	// 1. TopicConfig Marshal/Unmarshal callbacks override Marshaler.
-	w1, err := c.Writer(t.Context(), ProducerTopicConfig{
-		ClientID:  "w1",
-		Topic:     "cb-topic",
-		Marshaler: FromFormatter(jsonFormatter{}),
-		Marshal: func(v any) ([]byte, error) {
-			return []byte("cb:" + v.(string)), nil
-		},
-	})
-	require.NoError(t, err)
-	_, err = w1.Write(t.Context(), "hello")
-	require.NoError(t, err)
-	require.Equal(t, []byte("cb:hello"), produced)
-
-	r1, err := c.Reader(t.Context(), ConsumerTopicConfig{
-		ClientID:  "r1",
-		GroupID:   "g1",
-		Topic:     "cb-topic",
-		Marshaler: FromFormatter(jsonFormatter{}),
-		Unmarshal: func(data []byte, v any) error {
+		readerCfg := mockReaderConfig(topic)
+		readerCfg.Marshaler = FromFormatter(jsonFormatter{})
+		readerCfg.Unmarshal = func(data []byte, v any) error {
 			*(v.(*string)) = "decoded:" + string(data)
 			return nil
-		},
-	})
-	require.NoError(t, err)
-	msg1, err := r1.Read(t.Context())
-	require.NoError(t, err)
-	var out1 string
-	require.NoError(t, msg1.Decode(&out1))
-	require.Equal(t, "decoded:cb:hello", out1)
-
-	// 2. WriterSettings.Marshal and ReaderSettings.Unmarshal override topicConfig callbacks.
-	w2, err := c.Writer(t.Context(), ProducerTopicConfig{
-		ClientID: "w2",
-		Topic:    "cb-topic",
-		Marshal:  func(v any) ([]byte, error) { return []byte("wrong"), nil },
-	}, func(s *WriterSettings) {
-		s.Marshal = func(v any) ([]byte, error) { return []byte("opt:" + v.(string)), nil }
-	})
-	require.NoError(t, err)
-	_, err = w2.Write(t.Context(), "world")
-	require.NoError(t, err)
-	require.Equal(t, []byte("opt:world"), produced)
-
-	r2, err := c.Reader(t.Context(), ConsumerTopicConfig{
-		ClientID:  "r2",
-		GroupID:   "g2",
-		Topic:     "cb-topic",
-		Unmarshal: func([]byte, any) error { return errors.New("should be overridden") },
-	}, func(s *ReaderSettings) {
-		s.Unmarshal = func(data []byte, v any) error {
-			*(v.(*string)) = "opt-decoded:" + string(data)
-			return nil
 		}
+		r, err := c.Reader(t.Context(), readerCfg)
+		require.NoError(t, err)
+
+		var out string
+		require.NoError(t, readOne(t, r).Decode(&out))
+		require.Equal(t, "decoded:cb:hello", out)
 	})
-	require.NoError(t, err)
-	msg2, err := r2.Read(t.Context())
-	require.NoError(t, err)
-	var out2 string
-	require.NoError(t, msg2.Decode(&out2))
-	require.Equal(t, "opt-decoded:opt:world", out2)
+
+	t.Run("WriterSettings.Marshal and ReaderSettings.Unmarshal override topicConfig callbacks", func(t *testing.T) {
+		t.Parallel()
+		topic := newMockTopic(t, mc, 1)
+		w, err := c.Writer(t.Context(), ProducerTopicConfig{
+			ClientID: "w2",
+			Topic:    topic,
+			Marshal:  func(v any) ([]byte, error) { return []byte("wrong"), nil },
+		}, func(s *WriterSettings) {
+			s.Marshal = func(v any) ([]byte, error) { return []byte("opt:" + v.(string)), nil }
+		})
+		require.NoError(t, err)
+		_, err = w.Write(t.Context(), "world")
+		require.NoError(t, err)
+
+		readerCfg := mockReaderConfig(topic)
+		readerCfg.Unmarshal = func([]byte, any) error { return errors.New("should be overridden") }
+		r, err := c.Reader(t.Context(), readerCfg, func(s *ReaderSettings) {
+			s.Unmarshal = func(data []byte, v any) error {
+				*(v.(*string)) = "opt-decoded:" + string(data)
+				return nil
+			}
+		})
+		require.NoError(t, err)
+
+		var out string
+		require.NoError(t, readOne(t, r).Decode(&out))
+		require.Equal(t, "opt-decoded:opt:world", out)
+	})
 }

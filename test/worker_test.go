@@ -585,13 +585,8 @@ func TestKafkaWork_ProcessorReturnsErrorIsLoggedAsWarning(t *testing.T) {
 	grp.Go(func() error {
 		return work.Run(ctx, nil)
 	})
-	for {
-		if count.Load() >= 1 {
-			cancel()
-			break
-		}
-		time.Sleep(time.Microsecond * 100)
-	}
+	require.Eventually(t, func() bool { return count.Load() >= 1 }, 10*time.Second, 100*time.Microsecond)
+	cancel()
 	require.NoError(t, grp.Wait())
 }
 
@@ -643,13 +638,8 @@ func TestKafkaWork_ProcessorTimeoutCausesContextCancellation(t *testing.T) {
 	grp.Go(func() error {
 		return work.Run(ctx, nil)
 	})
-	for {
-		if count.Load() >= 1 {
-			cancel()
-			break
-		}
-		time.Sleep(time.Microsecond * 100)
-	}
+	require.Eventually(t, func() bool { return count.Load() >= 1 }, 10*time.Second, 100*time.Microsecond)
+	cancel()
 
 	require.NoError(t, grp.Wait())
 }
@@ -1626,13 +1616,8 @@ func TestWork_CircuitBreaker_WaitsForCircuitToOpen(t *testing.T) {
 	})
 
 	loopCount := int64(5)
-	for {
-		if processCount.Load() == loopCount {
-			cancel()
-			break
-		}
-		time.Sleep(time.Microsecond * 100)
-	}
+	require.Eventually(t, func() bool { return processCount.Load() >= loopCount }, 10*time.Second, 100*time.Microsecond)
+	cancel()
 	require.GreaterOrEqual(t, circuitBreakDuration*time.Duration(loopCount), time.Since(start), "Total time should be greater than circuit break duration * loop count")
 	require.NoError(t, grp.Wait())
 }
@@ -1696,17 +1681,10 @@ func TestWork_DontDeadlockWhenCircuitBreakerIsInHalfOpen(t *testing.T) {
 		return w.Run(ctx, nil)
 	})
 
-	start := time.Now()
-	for {
-		// if we don't hit a deadlock we should get to 10 loops of Do execution quickly (especially since there's no messages to process after subsequent read)
-		if fanOutCount.Load() >= 10 {
-			cancel()
-			break
-		}
-		// take small breaks while polling
-		time.Sleep(time.Microsecond)
-		require.GreaterOrEqual(t, 10*time.Second, time.Since(start), "Process timeout likely not being respected. Likely entered a deadlock due to circuit breaker")
-	}
+	// if we don't hit a deadlock we should get to 10 loops of Do execution quickly (especially since there's no messages to process after subsequent read)
+	require.Eventually(t, func() bool { return fanOutCount.Load() >= 10 }, 10*time.Second, time.Microsecond,
+		"Process timeout likely not being respected. Likely entered a deadlock due to circuit breaker")
+	cancel()
 	require.NoError(t, grp.Wait())
 }
 
@@ -1764,13 +1742,8 @@ func Test_Bugfix_WorkPoolCanBeRestartedAfterShutdown(t *testing.T) {
 
 	// wait for at least 1 message to be processed and then cancel the context (which will stop worker)
 	// and break for loop
-	for {
-		if len(processor.ProcessedMessages()) >= 1 {
-			cancel()
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	require.Eventually(t, func() bool { return len(processor.ProcessedMessages()) >= 1 }, 10*time.Second, time.Millisecond)
+	cancel()
 	// wait until worker fully completes and returns
 	require.NoError(t, wg.Wait())
 	t.Log("Completed first work.Run")
@@ -1956,16 +1929,12 @@ func TestWork_LifecycleHookReaderPanicIsHandledAndMessagingProceeds(t *testing.T
 			return w.Run(ctx, nil)
 		})
 
-		for {
+		require.Eventually(t, func() bool {
 			m.Lock()
-			msgCount := len(processedMsgs)
-			m.Unlock()
-
-			if msgCount == numMsgs {
-				cancel()
-				break
-			}
-		}
+			defer m.Unlock()
+			return len(processedMsgs) == numMsgs
+		}, 10*time.Second, time.Millisecond)
+		cancel()
 
 		require.Len(t, processedMsgs, numMsgs)
 		require.NoError(t, grp.Wait())

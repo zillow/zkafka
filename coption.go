@@ -12,8 +12,6 @@ type ClientSettings struct {
 	TextMapPropagator propagation.TextMapPropagator
 	KafkaGroupPrefix  string
 	LifecycleHooks    LifecycleHooks
-	ConsumerProvider  func(config map[string]any) (KafkaConsumer, error)
-	ProducerProvider  func(config map[string]any) (KafkaProducer, error)
 }
 
 // ClientOption configures a Client.
@@ -57,29 +55,5 @@ func WithKafkaGroupPrefix(prefix string) ClientOption {
 func WithClientLifecycleHooks(h LifecycleHooks) ClientOption {
 	return func(s *ClientSettings) {
 		s.LifecycleHooks = h
-	}
-}
-
-// WithConsumerProvider allows for the specification of a factory which is responsible for returning
-// a KafkaConsumer given a config map.
-func WithConsumerProvider(provider func(config map[string]any) (KafkaConsumer, error)) ClientOption {
-	return func(s *ClientSettings) {
-		if provider == nil {
-			s.ConsumerProvider = func(map[string]any) (KafkaConsumer, error) { return nil, nil }
-			return
-		}
-		s.ConsumerProvider = provider
-	}
-}
-
-// WithProducerProvider allows for the specification of a factory which is responsible for returning
-// a KafkaProducer given a config map.
-func WithProducerProvider(provider func(config map[string]any) (KafkaProducer, error)) ClientOption {
-	return func(s *ClientSettings) {
-		if provider == nil {
-			s.ProducerProvider = func(map[string]any) (KafkaProducer, error) { return nil, nil }
-			return
-		}
-		s.ProducerProvider = provider
 	}
 }

@@ -295,7 +295,7 @@ func (w *Work) removeInWork(msg *Message) {
 	if msg == nil {
 		return
 	}
-	reader, ok := w.reader.(*KReader)
+	reader, ok := w.reader.(*kReader)
 	if ok && reader != nil {
 		reader.removeInWork(msg.topicPartition)
 	}

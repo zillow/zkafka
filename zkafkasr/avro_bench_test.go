@@ -539,6 +539,8 @@ func (r *benchAvroReader) Read(ctx context.Context) (*zkafka.Message, error) {
 
 func (r *benchAvroReader) Close() error { return nil }
 
+func (r *benchAvroReader) Assignments(context.Context) ([]zkafka.Assignment, error) { return nil, nil }
+
 func setupLargeAvroBenchmark(b *testing.B) (zkafka.Marshaler, []byte, largePropertyChangeRecord) {
 	b.Helper()
 	cl, err := schemaregistry.NewClient(schemaregistry.NewConfig("mock://" + b.Name()))

@@ -2,311 +2,172 @@ package zkafka
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"sync"
 	"testing"
+	"time"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	mock_confluent "github.com/zillow/zkafka/v3/mocks/confluent"
-
-	"go.uber.org/mock/gomock"
 )
 
-func TestReader_Read_NilReturn(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-	mockConsumer.EXPECT().ReadMessage(gomock.Any()).Times(1)
-
-	topicConfig := ConsumerTopicConfig{
-		AutoCommitIntervalMs: new(10),
-		ReadTimeoutMillis:    new(1000),
-		Marshaler:            FromFormatter(stringFormatter{}),
+// newMockClusterReader builds a kReader around a real confluent consumer pointed at mc, closed when the test ends.
+func newMockClusterReader(t *testing.T, mc *kafka.MockCluster, topicConfig ConsumerTopicConfig, l Logger) *kReader {
+	t.Helper()
+	if topicConfig.ReadTimeoutMillis == nil {
+		topicConfig.ReadTimeoutMillis = new(100)
 	}
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg:              Config{BootstrapServers: []string{"localhost:9092"}},
+	if topicConfig.GroupID == "" {
+		topicConfig.GroupID = "group-" + uuid.NewString()
+	}
+	r, err := newReader(readerArgs{
+		cfg:              Config{BootstrapServers: []string{mc.BootstrapServers()}},
 		cCfg:             topicConfig,
-		consumerProvider: m,
-		l:                &NoopLogger{},
-	}
-	r, err := newReader(args)
-	require.NoError(t, err)
-
-	got, err := r.Read(context.TODO())
-	require.NoError(t, err)
-	require.Nil(t, got)
-}
-
-func TestReader_Read(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-	mockConsumer.EXPECT().ReadMessage(gomock.Any()).Return(&kafka.Message{
-		TopicPartition: kafka.TopicPartition{
-			Topic: new("topic"),
-		},
-		Value: []byte("test"),
-	}, nil).Times(1)
-
-	topicConfig := ConsumerTopicConfig{
-		AutoCommitIntervalMs: new(10),
-		ReadTimeoutMillis:    new(1000),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg: Config{BootstrapServers: []string{"localhost:9092"}}, cCfg: topicConfig,
-		consumerProvider: m,
-		l:                &NoopLogger{},
+		consumerProvider: newConfluentConsumer,
 		marshaler:        topicConfig.Marshaler,
-	}
-	r, err := newReader(args)
+		l:                l,
+	})
 	require.NoError(t, err)
-
-	got, err := r.Read(context.TODO())
-	require.NoError(t, err)
-	require.NotNil(t, got.Marshaler, "message should have marshaler")
-	require.NotEmpty(t, string(got.Value), "expect a non-empty value on call to read")
+	t.Cleanup(func() { _ = r.Close() })
+	return r
 }
 
-func TestReader_Read_Error(t *testing.T) {
-	readMessageErrors := []error{
-		errors.New("error"),
-		kafka.NewError(kafka.ErrAllBrokersDown, "error", true),
-	}
-	for _, readMessageError := range readMessageErrors {
-		t.Run(readMessageError.Error(), func(t *testing.T) {
-			defer recoverThenFail(t)
-			ctrl := gomock.NewController(t)
-			defer ctrl.Finish()
-			mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-			mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-			mockConsumer.EXPECT().ReadMessage(gomock.Any()).Return(&kafka.Message{
-				TopicPartition: kafka.TopicPartition{
-					Topic: new("topic"),
-				},
-				Value: []byte("test"),
-			}, nil).Return(nil, readMessageError).Times(1)
+func TestReader_Read_TimeoutReturnsNilMessage(t *testing.T) {
+	t.Parallel()
+	mc := newMockCluster(t)
+	r := newMockClusterReader(t, mc, ConsumerTopicConfig{Topic: newMockTopic(t, mc, 1)}, NoopLogger{})
 
-			topicConfig := ConsumerTopicConfig{
-				Topic:                "topic",
-				AutoCommitIntervalMs: new(10),
-				ReadTimeoutMillis:    new(10),
-				Marshaler:            FromFormatter(stringFormatter{}),
-			}
-			m := mockConfluentConsumerProvider{
-				c: mockConsumer,
-			}.NewConsumer
-			args := readerArgs{
-				cfg:              Config{BootstrapServers: []string{"localhost:9092"}},
-				cCfg:             topicConfig,
-				consumerProvider: m,
-				l:                &NoopLogger{},
-			}
-			r, err := newReader(args)
-			require.NoError(t, err)
+	got, err := r.Read(t.Context())
 
-			got, err := r.Read(context.TODO())
-			require.Error(t, err)
-			require.Nil(t, got)
-		})
-	}
-}
-
-func TestReader_Read_TimeoutError(t *testing.T) {
-	defer recoverThenFail(t)
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-	mockConsumer.EXPECT().ReadMessage(gomock.Any()).Return(&kafka.Message{
-		TopicPartition: kafka.TopicPartition{
-			Topic: new("topic"),
-		},
-		Value: []byte("test"),
-	}, nil).Return(nil, kafka.NewError(kafka.ErrTimedOut, "error", false)).Times(1)
-
-	topicConfig := ConsumerTopicConfig{
-		Topic:                "topic",
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-		ReadTimeoutMillis:    new(1000),
-	}
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg:              Config{BootstrapServers: []string{"localhost:9092"}},
-		cCfg:             topicConfig,
-		consumerProvider: m,
-		l:                &NoopLogger{},
-	}
-	r, err := newReader(args)
-	require.NoError(t, err)
-
-	got, err := r.Read(context.TODO())
 	require.NoError(t, err, "expect no error to be returned on timeout")
 	require.Nil(t, got, "expect a timeout to result in no read message")
 }
 
-func TestReader_Read_SubscriberError(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Return(errors.New("subscriber error")).Times(1)
-	topicConfig := ConsumerTopicConfig{
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg: Config{BootstrapServers: []string{"localhost:9092"}}, cCfg: topicConfig,
-		consumerProvider: m,
-		l:                &NoopLogger{},
-	}
-	r, err := newReader(args)
+func TestReader_Read(t *testing.T) {
+	t.Parallel()
+	mc := newMockCluster(t)
+	topic := newMockTopic(t, mc, 1)
+	client := newMockClusterClient(t, mc)
+	w, err := client.Writer(t.Context(), ProducerTopicConfig{ClientID: "writer", Topic: topic, Marshaler: FromFormatter(stringFormatter{})})
+	require.NoError(t, err)
+	_, err = w.Write(t.Context(), "test")
 	require.NoError(t, err)
 
-	_, err = r.Read(context.TODO())
+	topicConfig := mockReaderConfig(topic)
+	topicConfig.Marshaler = FromFormatter(stringFormatter{})
+	r, err := client.Reader(t.Context(), topicConfig)
+	require.NoError(t, err)
+
+	got := readOne(t, r)
+
+	require.NotNil(t, got.Marshaler, "message should have marshaler")
+	require.Equal(t, "test", string(got.Value))
+}
+
+// TestReader_Read_Error asserts a non-retriable kafka error (the only broker being unreachable) is returned from Read.
+func TestReader_Read_Error(t *testing.T) {
+	t.Parallel()
+	mc := newMockCluster(t)
+	topic := newMockTopic(t, mc, 1)
+	require.NoError(t, mc.SetBrokerDown(1))
+	r := newMockClusterReader(t, mc, ConsumerTopicConfig{
+		Topic:           topic,
+		AdditionalProps: map[string]any{"socket.connection.setup.timeout.ms": 1000},
+	}, NoopLogger{})
+
+	var err error
+	require.Eventually(t, func() bool {
+		_, err = r.Read(t.Context())
+		return err != nil
+	}, 20*time.Second, time.Millisecond)
+	require.ErrorContains(t, err, "failed to read kafka message")
+}
+
+func TestReader_Read_SubscriberError(t *testing.T) {
+	t.Parallel()
+	mc := newMockCluster(t)
+	// librdkafka rejects a subscription to an empty topic list
+	r := newMockClusterReader(t, mc, ConsumerTopicConfig{}, NoopLogger{})
+
+	_, err := r.Read(t.Context())
+
 	require.Error(t, err, "expect an error to bubble up on Read because of subscribe error")
 }
 
 func TestReader_Read_CloseError(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+	t.Parallel()
+	mc := newMockCluster(t)
+	r := newMockClusterReader(t, mc, ConsumerTopicConfig{Topic: "topic"}, NoopLogger{})
+	// a confluent consumer can only be closed once
+	require.NoError(t, r.consumer.Close())
 
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().Close().Return(errors.New("close error")).Times(1)
-	l := mockLogger{}
-	topicConfig := ConsumerTopicConfig{
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg: Config{BootstrapServers: []string{"localhost:9092"}}, cCfg: topicConfig,
-		consumerProvider: m,
-		l:                &l,
-	}
-	r, err := newReader(args)
-	require.NoError(t, err)
+	err := r.Close()
 
-	err = r.Close()
-	require.Error(t, err)
+	require.ErrorContains(t, err, "failed to close kafka reader")
+	require.True(t, r.isClosed)
 }
 
 func TestReader_ReadWhenConnectionIsClosed(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-	mockConsumer.EXPECT().Close().Times(1)
+	t.Parallel()
+	mc := newMockCluster(t)
+	r := newMockClusterReader(t, mc, ConsumerTopicConfig{Topic: newMockTopic(t, mc, 1)}, NoopLogger{})
 
-	topicConfig := ConsumerTopicConfig{
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg: Config{BootstrapServers: []string{"localhost:9092"}}, cCfg: topicConfig,
-		consumerProvider: m,
-		l:                &NoopLogger{},
-	}
-	r, err := newReader(args)
-	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	_, err := r.Read(t.Context())
 
-	err = r.Close()
-	require.NoError(t, err)
-	_, err = r.Read(context.TODO())
-	require.Error(t, err, "KReader.Read() message should return error due to connection lost")
+	require.Error(t, err, "kReader.Read() message should return error due to connection lost")
 }
 
 func Test_newReader(t *testing.T) {
 	defer recoverThenFail(t)
-	type args struct {
-		conf            Config
-		topicConfig     ConsumerTopicConfig
-		consumeProvider confluentConsumerProvider
-	}
 	tests := []struct {
-		name    string
-		args    args
-		wantErr bool
+		name        string
+		conf        Config
+		topicConfig ConsumerTopicConfig
+		wantErr     bool
 	}{
 		{
-			name: "custom marshaler, no error. It is implied that user will supply marshaler later",
-			args: args{
-				conf:            Config{BootstrapServers: []string{"localhost:9092"}},
-				topicConfig:     ConsumerTopicConfig{},
-				consumeProvider: defaultConfluentConsumerProvider{}.NewConsumer,
-			},
-			wantErr: false,
+			name:        "custom marshaler, no error. It is implied that user will supply marshaler later",
+			conf:        Config{BootstrapServers: []string{"localhost:9092"}},
+			topicConfig: ConsumerTopicConfig{},
 		},
 		{
-			name: "valid marshaler but has error when creating NewConsumer",
-			args: args{
-				consumeProvider: mockConfluentConsumerProvider{err: true}.NewConsumer,
+			name: "error when creating NewConsumer",
+			conf: Config{BootstrapServers: []string{"localhost:9092"}},
+			topicConfig: ConsumerTopicConfig{
+				AdditionalProps: map[string]any{"not.a.real.property": 1},
 			},
 			wantErr: true,
 		},
 		{
 			name: "minimum config with marshaler",
-			args: args{
-				conf:            Config{BootstrapServers: []string{"localhost:9092"}},
-				consumeProvider: defaultConfluentConsumerProvider{}.NewConsumer,
-				topicConfig: ConsumerTopicConfig{
-					Marshaler: FromFormatter(stringFormatter{}),
-				},
+			conf: Config{BootstrapServers: []string{"localhost:9092"}},
+			topicConfig: ConsumerTopicConfig{
+				Marshaler: FromFormatter(stringFormatter{}),
 			},
-			wantErr: false,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			defer recoverThenFail(t)
-			args := readerArgs{
-				cfg:              tt.args.conf,
-				cCfg:             tt.args.topicConfig,
-				consumerProvider: tt.args.consumeProvider,
+			r, err := newReader(readerArgs{
+				cfg:              tt.conf,
+				cCfg:             tt.topicConfig,
+				consumerProvider: newConfluentConsumer,
 				l:                &NoopLogger{},
-			}
-			_, err := newReader(args)
-
+			})
 			if tt.wantErr {
 				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
+				return
 			}
+			require.NoError(t, err)
+			_ = r.Close() // errors for a consumer that never joined a group
 		})
 	}
 }
 
 func Test_ProcessMessage(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
+	t.Parallel()
 	dupMessage := kafka.Message{
 		TopicPartition: kafka.TopicPartition{
 			Topic:     new("test-topic"),
@@ -314,27 +175,10 @@ func Test_ProcessMessage(t *testing.T) {
 			Offset:    99,
 		},
 	}
-
 	l := mockLogger{}
+	r := newMockClusterReader(t, newMockCluster(t), ConsumerTopicConfig{GroupID: "test-group", Topic: "test-topic"}, &l)
 
-	topicConfig := ConsumerTopicConfig{
-		GroupID:              "test-group",
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-	m := mockConfluentConsumerProvider{
-		c: mock_confluent.NewMockKafkaConsumer(ctrl),
-	}.NewConsumer
-	args := readerArgs{
-		cfg:              Config{BootstrapServers: []string{"localhost:9092"}},
-		cCfg:             topicConfig,
-		consumerProvider: m,
-		l:                &NoopLogger{},
-	}
-	r, err := newReader(args)
-	require.NoError(t, err)
-
-	got := r.mapMessage(context.Background(), dupMessage)
+	got := r.mapMessage(t.Context(), dupMessage)
 
 	require.Equal(t, got.Partition, dupMessage.TopicPartition.Partition)
 	require.Equal(t, got.Offset, int64(dupMessage.TopicPartition.Offset))
@@ -343,10 +187,7 @@ func Test_ProcessMessage(t *testing.T) {
 }
 
 func Test_ProcessMultipleMessagesFromDifferentTopics_UpdatesInternalStateProperly(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
+	t.Parallel()
 	topic1 := "test-topic1"
 	topic2 := "test-topic2"
 	msgs := []kafka.Message{
@@ -354,50 +195,22 @@ func Test_ProcessMultipleMessagesFromDifferentTopics_UpdatesInternalStateProperl
 		{TopicPartition: kafka.TopicPartition{Topic: &topic2, Partition: 5, Offset: 99}},
 		{TopicPartition: kafka.TopicPartition{Topic: &topic2, Partition: 5, Offset: 100}},
 	}
-
-	l := mockLogger{}
-
-	topicConfig := ConsumerTopicConfig{
-		GroupID:              "test-group",
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-	m := mockConfluentConsumerProvider{
-		c: mock_confluent.NewMockKafkaConsumer(ctrl),
-	}.NewConsumer
-
-	args := readerArgs{
-		cfg:              Config{BootstrapServers: []string{"localhost:9092"}},
-		cCfg:             topicConfig,
-		consumerProvider: m,
-		l:                &l,
-	}
-	r, err := newReader(args)
-	require.NoError(t, err)
+	r := newMockClusterReader(t, newMockCluster(t), ConsumerTopicConfig{GroupID: "test-group", Topic: topic1}, &mockLogger{})
 
 	for _, msg := range msgs {
-		got := r.mapMessage(context.Background(), msg)
+		got := r.mapMessage(t.Context(), msg)
 		require.Equal(t, got.Partition, msg.TopicPartition.Partition)
 		require.Equal(t, got.Offset, int64(msg.TopicPartition.Offset))
 		require.Empty(t, got.Key)
 	}
 
-	expectedManagedTopicsCount := 2
-	require.Len(t, r.tCommitMgr.topicToCommitMgr, expectedManagedTopicsCount, "expected to have 2 managed topics")
+	require.Len(t, r.tCommitMgr.topicToCommitMgr, 2, "expected to have 2 managed topics")
 }
 
+// Test_ProcessMessage_StoreOffsetError asserts Done doesn't block or panic when the offset can't be stored, here because
+// the consumer isn't assigned the message's partition.
 func Test_ProcessMessage_StoreOffsetError(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	topicConfig := ConsumerTopicConfig{
-		GroupID:              "test-group",
-		Topic:                "test-topic",
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-
+	t.Parallel()
 	dupMessage := kafka.Message{
 		TopicPartition: kafka.TopicPartition{
 			Topic:     new("test-topic"),
@@ -405,208 +218,98 @@ func Test_ProcessMessage_StoreOffsetError(t *testing.T) {
 			Offset:    99,
 		},
 	}
-
 	l := mockLogger{}
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().StoreOffsets(gomock.Any()).DoAndReturn(func(m []kafka.TopicPartition) ([]kafka.TopicPartition, error) {
-		return nil, errors.New("error occurred on store")
-	}).Times(1)
+	r := newMockClusterReader(t, newMockCluster(t), ConsumerTopicConfig{GroupID: "test-group", Topic: "test-topic"}, &l)
 
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg:              Config{BootstrapServers: []string{"localhost:9092"}},
-		cCfg:             topicConfig,
-		consumerProvider: m,
-		l:                &l,
-	}
-	r, err := newReader(args)
-	require.NoError(t, err)
-
-	mgr := newTopicCommitMgr()
-	cmgr := mgr.get(*dupMessage.TopicPartition.Topic)
-	cmgr.PushInWork(dupMessage.TopicPartition)
-	r.tCommitMgr = mgr
-	// assert that we won't block if Done on message is called
-	msg := r.mapMessage(context.Background(), dupMessage)
-	msg.Done()
+	r.mapMessage(t.Context(), dupMessage).Done()
 
 	// if we can't store the offset, we expect a log to be set with no other errors raised
 	require.Len(t, l.ErrorStr, 1, "expected an error log on fail to store offsets")
 }
 
+// Test_ProcessMessage_SetError asserts Done stores the message's offset + 1, the offset the group resumes from.
 func Test_ProcessMessage_SetError(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	topicConfig := ConsumerTopicConfig{
-		GroupID:              "test-group",
-		Topic:                "topic",
-		AutoCommitIntervalMs: new(10),
-		Marshaler:            FromFormatter(stringFormatter{}),
-	}
-
-	dupMessage := kafka.Message{
-		TopicPartition: kafka.TopicPartition{
-			Topic:     new(topicConfig.Topic),
-			Partition: 10,
-			Offset:    99,
-		},
-	}
-
-	mockConsumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockConsumer.EXPECT().StoreOffsets(gomock.Any()).DoAndReturn(func(m []kafka.TopicPartition) ([]kafka.TopicPartition, error) {
-		require.Len(t, m, 1, "expect one topicPartition to be passed")
-		tp := m[0]
-		require.Equal(t, dupMessage.TopicPartition.Partition, tp.Partition)
-		require.Equal(t, dupMessage.TopicPartition.Offset+1, tp.Offset)
-		return m, nil
-	}).Times(1)
-
-	l := mockLogger{}
-
-	m := mockConfluentConsumerProvider{
-		c: mockConsumer,
-	}.NewConsumer
-	args := readerArgs{
-		cfg:              Config{BootstrapServers: []string{"localhost:9092"}},
-		cCfg:             topicConfig,
-		consumerProvider: m,
-		l:                &l,
-	}
-	r, err := newReader(args)
+	t.Parallel()
+	mc := newMockCluster(t)
+	topic := newMockTopic(t, mc, 1)
+	client := newMockClusterClient(t, mc)
+	w, err := client.Writer(t.Context(), ProducerTopicConfig{ClientID: "writer", Topic: topic})
+	require.NoError(t, err)
+	_, err = w.Write(t.Context(), "test")
+	require.NoError(t, err)
+	r, err := client.Reader(t.Context(), mockReaderConfig(topic))
 	require.NoError(t, err)
 
-	mgr := newTopicCommitMgr()
-	cmgr := mgr.get(*dupMessage.TopicPartition.Topic)
-	cmgr.PushInWork(dupMessage.TopicPartition)
-	r.tCommitMgr = mgr
-	msg := r.mapMessage(context.Background(), dupMessage)
+	msg := readOne(t, r)
 	msg.Done()
+
+	consumer := r.(*kReader).consumer.(*kafka.Consumer)
+	_, err = consumer.Commit()
+	require.NoError(t, err)
+	committed, err := consumer.Committed([]kafka.TopicPartition{{Topic: &topic, Partition: msg.Partition}}, 5000)
+	require.NoError(t, err)
+	require.Len(t, committed, 1)
+	require.Equal(t, kafka.Offset(msg.Offset+1), committed[0].Offset)
 }
 
 func TestReader_CloseCalledMultipleTimesDoesntOnlyTriesToCloseKafkaConsumerOnce(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	// setup mockKafkaConsumer to mimic behavior of real consumer (only being able to be closed once)
-	mockKafkaConsumer1 := mock_confluent.NewMockKafkaConsumer(ctrl)
-	gomock.InOrder(
-		mockKafkaConsumer1.EXPECT().Close().Return(nil),
-		mockKafkaConsumer1.EXPECT().Close().Return(errors.New("cant call twice")).AnyTimes(),
-	)
+	t.Parallel()
+	// a confluent consumer errors if closed twice
+	r := newMockClusterReader(t, newMockCluster(t), ConsumerTopicConfig{Topic: "topic"}, NoopLogger{})
 
-	w := &KReader{
-		consumer: mockKafkaConsumer1,
-		logger:   NoopLogger{},
-	}
-	err := w.Close()
-	require.NoError(t, err)
-
-	err = w.Close()
-	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	require.NoError(t, r.Close())
 }
 
 func TestReader_Close(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockKafkaConsumer1 := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockKafkaConsumer1.EXPECT().Close().Return(nil)
-	mockKafkaConsumer2 := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockKafkaConsumer2.EXPECT().Close().Return(errors.New("close error"))
+	t.Parallel()
+	r := newMockClusterReader(t, newMockCluster(t), ConsumerTopicConfig{Topic: "topic"}, NoopLogger{})
 
-	type fields struct {
-		Mutex         *sync.Mutex
-		kafkaConsumer KafkaConsumer
-	}
-	tests := []struct {
-		name    string
-		fields  fields
-		wantErr bool
-	}{
-		{
-			name: "basic closure",
-			fields: fields{
-				kafkaConsumer: mockKafkaConsumer1,
-			},
-			wantErr: false,
-		},
-		{
-			name: "basic closure with fake close error",
-			fields: fields{
-				kafkaConsumer: mockKafkaConsumer2,
-			},
-			wantErr: true,
-		},
-	}
+	require.NoError(t, r.Close())
+	require.True(t, r.isClosed, "kReader.Close() should have been closed")
+}
 
-	for _, tt := range tests {
-		w := &KReader{
-			consumer: tt.fields.kafkaConsumer,
-			logger:   NoopLogger{},
-		}
-		err := w.Close()
-		if tt.wantErr {
-			require.Error(t, err)
-		} else {
-			require.NoError(t, err)
-		}
-		require.True(t, w.isClosed, "KReader.Close() should have been closed")
-	}
+// assignmentLostConsumer is a kafkaConsumer whose only usable method is AssignmentLost: a mock cluster can't lose a
+// consumer's assignment on demand.
+type assignmentLostConsumer struct {
+	kafkaConsumer
+	lost  bool
+	calls int
+}
+
+func (c *assignmentLostConsumer) AssignmentLost() bool {
+	c.calls++
+	return c.lost
 }
 
 func TestKReader_getRebalanceCb_RevokedPartitionsWhenAssignedLostDoesntErrorDuringStandardExecution(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockKafkaConsumer1 := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockKafkaConsumer1.EXPECT().AssignmentLost().Return(true)
+	consumer := &assignmentLostConsumer{lost: true}
+	r := &kReader{consumer: consumer, logger: NoopLogger{}}
 
-	w := &KReader{
-		consumer: mockKafkaConsumer1,
-		logger:   NoopLogger{},
-	}
+	err := r.getRebalanceCb()(nil, kafka.RevokedPartitions{})
 
-	callback := w.getRebalanceCb()
-	err := callback(nil, kafka.RevokedPartitions{})
 	require.NoError(t, err)
+	require.Equal(t, 1, consumer.calls)
 }
 
 func TestKReader_getRebalanceCb_RevokedPartitionsWhenAssignedNotLostDoesntErrorDuringStandardExecution(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockKafkaConsumer1 := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockKafkaConsumer1.EXPECT().AssignmentLost().Return(false)
+	consumer := &assignmentLostConsumer{lost: false}
+	r := &kReader{consumer: consumer, logger: NoopLogger{}}
 
-	w := &KReader{
-		consumer: mockKafkaConsumer1,
-		logger:   NoopLogger{},
-	}
+	err := r.getRebalanceCb()(nil, kafka.RevokedPartitions{})
 
-	callback := w.getRebalanceCb()
-	err := callback(nil, kafka.RevokedPartitions{})
 	require.NoError(t, err)
+	require.Equal(t, 1, consumer.calls)
 }
 
 func TestKReader_getRebalanceCb_RecognizedKafkaErrorOccursDuringNonRebalanceCbEvent(t *testing.T) {
-	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	mockKafkaConsumer1 := mock_confluent.NewMockKafkaConsumer(ctrl)
-	mockKafkaConsumer1.EXPECT().AssignmentLost().Return(false).Times(0)
+	consumer := &assignmentLostConsumer{}
+	r := &kReader{consumer: consumer, logger: NoopLogger{}}
 
-	w := &KReader{
-		consumer: mockKafkaConsumer1,
-		logger:   NoopLogger{},
-	}
+	err := r.getRebalanceCb()(nil, kafka.PartitionEOF{})
 
-	callback := w.getRebalanceCb()
-	err := callback(nil, kafka.PartitionEOF{})
 	require.NoError(t, err)
+	require.Zero(t, consumer.calls)
 }
 
 func Test_getTopics(t *testing.T) {

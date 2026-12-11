@@ -28,7 +28,7 @@ jobs:
 
       - name: Download Dependencies
         run: |
-          for d in . zkafkasr test testfmt example fakezkafka; do
+          for d in . zkafkasr test testfmt example; do
             (cd "$d" && go mod download)
           done
 

@@ -100,7 +100,7 @@ options become settings structs with unused helpers removed, and the root module
 
    To fake Kafka in tests, mock at the `Reader` / `Writer` / `ClientProvider` layer (`mocks.MockReader`,
    `mocks.MockWriter`, `mocks.MockClientProvider`), which keeps confluent-kafka-go out of your tests. For end-to-end
-   tests without a broker, the new `github.com/zillow/zkafka/fakezkafka` module is an in-memory `ClientProvider`
+   tests without a broker, the new `github.com/zillow/zkafka/v3/fakezkafka` package is an in-memory `ClientProvider`
    whose topics behave like single-partition topics (see its README for what it doesn't simulate). For higher fidelity,
    point a real `Client` at confluent-kafka-go's in-process `kafka.NewMockCluster`. That ties your tests to
    confluent-kafka-go, and each consumer group join waits ~3s.

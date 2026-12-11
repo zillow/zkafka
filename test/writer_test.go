@@ -1,25 +1,17 @@
-//go:build integration
-
 package test
 
 import (
-	"context"
 	"sync"
 	"testing"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/zillow/zkafka/v3"
-	mock_confluent "github.com/zillow/zkafka/v3/mocks/confluent"
-	"go.uber.org/mock/gomock"
 )
 
 func TestWriter_Write_LifecycleHooksCalled(t *testing.T) {
-	ctx, f := context.WithCancel(context.Background())
-	defer f()
-
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
+	ctx := t.Context()
 
 	lhMtx := sync.Mutex{}
 	lhState := FakeLifecycleState{
@@ -27,29 +19,21 @@ func TestWriter_Write_LifecycleHooksCalled(t *testing.T) {
 	}
 	lh := NewFakeLifecycleHooks(&lhMtx, &lhState)
 
-	bootstrapServer := getBootstrap()
+	mc, err := kafka.NewMockCluster(1)
+	require.NoError(t, err)
+	t.Cleanup(mc.Close)
+	topic := "topic-" + uuid.NewString()
+	require.NoError(t, mc.CreateTopic(topic, 1, 1))
 
-	mockProducer := mock_confluent.NewMockKafkaProducer(ctrl)
-	mockProducer.EXPECT().Close().AnyTimes()
-	mockProducer.EXPECT().Produce(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(func(msg *kafka.Message, deliveryChan chan kafka.Event) error {
-		go func() {
-			deliveryChan <- &kafka.Message{}
-		}()
-		return nil
-	})
-
-	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{bootstrapServer}},
+	client := zkafka.NewClient(zkafka.Config{BootstrapServers: []string{mc.BootstrapServers()}},
 		zkafka.WithClientLogger(stdLogger{}),
 		zkafka.WithClientLifecycleHooks(lh),
-		zkafka.WithProducerProvider(func(config map[string]any) (zkafka.KafkaProducer, error) {
-			return mockProducer, nil
-		}),
 	)
 	defer func() { _ = client.Close() }()
 
 	writer, err := client.Writer(ctx, zkafka.ProducerTopicConfig{
 		ClientID: "writer",
-		Topic:    "topic",
+		Topic:    topic,
 	})
 	require.NoError(t, err)
 

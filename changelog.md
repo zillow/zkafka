@@ -89,6 +89,15 @@ options become settings structs with unused helpers removed, and the root module
 5. Renamed `Message` → `Msg` on `LifecyclePostReadMeta`, `LifecyclePostReadImmediateMeta`, and
    `LifecyclePreProcessingMeta` so every lifecycle metadata struct uses `Msg` consistently (matching
    `LifecyclePostProcessingMeta.Msg` and `zsqs`).
+6. The confluent-kafka-go seam is private, so zkafka's public API no longer exposes confluent-kafka-go client types and
+   a confluent-kafka-go major version bump stays behind zkafka. Removed:
+   - the `KafkaConsumer` and `KafkaProducer` interfaces
+   - `WithConsumerProvider`, `WithProducerProvider`, and `ClientSettings.ConsumerProvider` / `ProducerProvider`
+   - the `mocks/confluent` package (`MockKafkaConsumer`, `MockKafkaProducer`)
+
+   To fake Kafka, mock at the `Reader` / `Writer` / `ClientProvider` layer (`mocks.MockReader`, `mocks.MockWriter`,
+   `mocks.MockClientProvider`). For end-to-end tests without a broker, point a real `Client` at confluent-kafka-go's
+   in-process `kafka.NewMockCluster`.
 
 ### Messages and writes
 

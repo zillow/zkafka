@@ -20,8 +20,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
-	mock_confluent "github.com/zillow/zkafka/v3/mocks/confluent"
-	"go.uber.org/mock/gomock"
+	"golang.org/x/sync/errgroup"
 )
 
 func TestWork_processTimeoutMillis(t *testing.T) {
@@ -68,8 +67,6 @@ func TestWork_processTimeoutMillis(t *testing.T) {
 
 func TestWork_WithOptions(t *testing.T) {
 	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	tp := noop.TracerProvider{}
 	propagator := propagation.TraceContext{}
@@ -84,8 +81,6 @@ func TestWork_WithOptions(t *testing.T) {
 
 func TestWork_WithTextMapPropagator_CanOverrideFactoryPropagator(t *testing.T) {
 	defer recoverThenFail(t)
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
 
 	propagator := propagation.TraceContext{}
 
@@ -161,37 +156,12 @@ func TestWork_ShouldCommitMessagesProperly(t *testing.T) {
 		},
 	}
 
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	consumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	consumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-	var consumerCalls []any
-
+	consumer := &scriptedConsumer{}
 	msgToDelay := make(map[key]time.Duration)
 	for i := range inputs {
-		input := inputs[i]
-		consumerCalls = append(consumerCalls, consumer.EXPECT().ReadMessage(gomock.Any()).Return(&input.msg, nil))
-		msgToDelay[key{partition: input.msg.TopicPartition.Partition, offset: int64(input.msg.TopicPartition.Offset)}] = input.processDelay
+		consumer.msgs = append(consumer.msgs, &inputs[i].msg)
+		msgToDelay[key{partition: inputs[i].msg.TopicPartition.Partition, offset: int64(inputs[i].msg.TopicPartition.Offset)}] = inputs[i].processDelay
 	}
-	consumerCalls = append(consumerCalls, consumer.EXPECT().ReadMessage(gomock.Any()).Return(nil, nil).AnyTimes())
-	gomock.InOrder(
-		consumerCalls...,
-	)
-
-	m := sync.Mutex{}
-	storedOffsets := map[int][]kafka.TopicPartition{}
-	consumer.EXPECT().StoreOffsets(gomock.Any()).DoAndReturn(func(offsets []kafka.TopicPartition) ([]kafka.TopicPartition, error) {
-		m.Lock()
-		defer m.Unlock()
-		partition := int(offsets[0].Partition)
-		if _, ok := storedOffsets[partition]; !ok {
-			storedOffsets[partition] = nil
-		}
-		storedOffsets[partition] = append(storedOffsets[partition], offsets[0])
-		return offsets, nil
-	},
-	).MaxTimes(len(inputs))
 
 	processor := timeDelayProcessor{
 		msgToDelay: msgToDelay,
@@ -236,22 +206,17 @@ func TestWork_ShouldCommitMessagesProperly(t *testing.T) {
 		work.Run(ctx, nil)
 	}()
 
-	go func() {
-		for {
-			if processCount == len(inputs) {
-				cancel()
-			}
-		}
-	}()
+	require.Eventually(t, func() bool {
+		countMtx.Lock()
+		defer countMtx.Unlock()
+		return processCount == len(inputs)
+	}, 10*time.Second, time.Millisecond)
+	cancel()
 
-	// However, if there's a bug in our test (or code) this might never occur.
-	// We'll use this select case to specify a timeout for our tests
-	select {
-	case <-ctx.Done():
-		break
-	}
-
+	countMtx.Lock()
+	defer countMtx.Unlock()
 	require.Equal(t, now, msgTimeStamp, "expected timestamp in kafka.Message to be mapped zkafka.Message")
+	storedOffsets := consumer.storedByPartition()
 
 	// These are the largest offsets that are processed. They should show up last (because larger offsets shouldn't be stored
 	// before smaller offsets) in stored offsets which is ordered
@@ -279,101 +244,43 @@ func TestWork_ShouldCommitMessagesProperly(t *testing.T) {
 // is empty after the conclusion of processing. This should be true as the commitManager is only responsible for
 // tracking commits that have yet to be committed (typically because they finish out of order)
 func TestWork_CommitManagerIsEmptyAfterAllProcessingCompletes(t *testing.T) {
-	defer recoverThenFail(t)
-	type testInput struct {
-		// the message to be processed
-		msg kafka.Message
-		// a simulated process delay for the associated message
-		processDelay time.Duration
-	}
-
-	// arrange many kafka messages with random amounts of processing delay
-	var inputs []testInput
+	t.Parallel()
 	messageCount := 10000
 	partitionCount := 3
-	topicName := "topic-name"
-	for i := range messageCount {
-		randPartition := i % partitionCount
-		offset := i
-		randDelayMillis := rand.Intn(10)
-		inputs = append(inputs, testInput{
-			msg: kafka.Message{
-				TopicPartition: kafka.TopicPartition{Partition: int32(randPartition), Offset: kafka.Offset(offset), Topic: &topicName},
-				Timestamp:      time.Now(),
-			},
-			processDelay: time.Duration(randDelayMillis) * time.Millisecond,
-		})
-	}
+	mc := newMockCluster(t)
+	topicName := newMockTopic(t, mc, partitionCount)
+	client := newMockClusterClient(t, mc)
+	writeKeyedMessages(t, client, topicName, messageCount)
 
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	consumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	consumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-	var consumerCalls []any
-
-	msgToDelay := make(map[key]time.Duration)
-	for i := range inputs {
-		input := inputs[i]
-		consumerCalls = append(consumerCalls, consumer.EXPECT().ReadMessage(gomock.Any()).Return(&input.msg, nil))
-		msgToDelay[key{partition: input.msg.TopicPartition.Partition, offset: int64(input.msg.TopicPartition.Offset)}] = input.processDelay
-	}
-	// consumer.ReadMessage may get called multiple times after messages have been exhausted (this setup is for that scenario)
-	consumerCalls = append(consumerCalls, consumer.EXPECT().ReadMessage(gomock.Any()).Return(nil, nil).AnyTimes())
-	// setup consumer so that it reads input.msg1, input.msg2....input.msgN
-	gomock.InOrder(
-		consumerCalls...,
-	)
-
-	consumer.EXPECT().StoreOffsets(gomock.Any()).MaxTimes(messageCount)
-
-	processor := timeDelayProcessor{
-		msgToDelay: msgToDelay,
-	}
-
-	l := NoopLogger{}
-
-	r := KReader{
-		tCommitMgr: newTopicCommitMgr(),
-		consumer:   consumer,
-		topicConfig: ConsumerTopicConfig{
-			ReadTimeoutMillis: new(1),
-		},
-		logger: l,
-	}
-
-	wf := WorkFactory{
-		logger: l,
-		tp:     noop.TracerProvider{},
-		p:      propagation.TraceContext{},
-	}
-
-	countMtx := sync.Mutex{}
+	// random processing delays so messages finish in a different order from how they're read
+	processor := fakeProcessor{process: func(context.Context, *Message) error {
+		time.Sleep(time.Duration(rand.Intn(10)) * time.Millisecond)
+		return nil
+	}}
 	processCount := atomic.Int64{}
-	// we need to be in a concurrent environment so that we can simulate work happening simultaneously and finishing in orders
-	// different from how the messages are read from the topic.
-	// Additionally, we'll specify a callback function which will update as messages are processed
-	gopoolsize := 100
-	work, err := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint(gopoolsize)), WithOnDone(func(_ context.Context, _ *Message, _ error) {
-		countMtx.Lock()
+	topicConfig := mockReaderConfig(topicName)
+	work, err := NewWorkFactory(client).Create(topicConfig, &processor, WithSpeedup(100), WithOnDone(func(_ context.Context, _ *Message, _ error) {
 		processCount.Add(1)
-		countMtx.Unlock()
 	}))
 	require.NoError(t, err)
-	work.reader = &r
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
+	// Run must return before the client (and its consumer) is closed
+	done := make(chan struct{})
+	defer func() { cancel(); <-done }()
 	go func() {
+		defer close(done)
 		work.Run(ctx, nil)
 	}()
 
 	// wait until all our input messages have been processed
-	require.Eventually(t, func() bool { return processCount.Load() == int64(len(inputs)) }, 10*time.Second, time.Millisecond,
+	require.Eventually(t, func() bool { return processCount.Load() == int64(messageCount) }, 30*time.Second, time.Millisecond,
 		"test did not complete in expected time")
-	cancel()
+	r, err := client.Reader(ctx, topicConfig)
+	require.NoError(t, err)
+	c := r.(*KReader).tCommitMgr.get(topicName)
 
 	for partition := range partitionCount {
-		c := r.tCommitMgr.get(topicName)
 		require.Contains(t, c.partitionToInWork, int32(partition), "expect inwork message map to contain holder for visited partition")
 		require.Empty(t, c.partitionToInWork[int32(partition)].data, "expect inwork message map to contain holder for visited partition")
 		require.Contains(t, c.partitionToCompleted, int32(partition), "expect partitionToCompleted message map to contain holder for visited partition")
@@ -384,73 +291,17 @@ func TestWork_CommitManagerIsEmptyAfterAllProcessingCompletes(t *testing.T) {
 // TestWork_WithDoneWithContext asserts that the context in the done
 // callback matches the context of the processed message.
 func TestWork_WithDoneWithContext(t *testing.T) {
-	defer recoverThenFail(t)
-	type testInput struct {
-		// the message to be processed
-		msg kafka.Message
-		// a simulated process delay for the associated message
-		processDelay time.Duration
-	}
-
-	// arrange many kafka messages with random amounts of processing delay
-	var inputs []testInput
+	t.Parallel()
 	messageCount := 100
-	partitionCount := 3
-	topicName := "topic-name"
-	for i := range messageCount {
-		randPartition := i % partitionCount
-		offset := i
-		randDelayMillis := rand.Intn(10)
-		inputs = append(inputs, testInput{
-			msg: kafka.Message{
-				TopicPartition: kafka.TopicPartition{Partition: int32(randPartition), Offset: kafka.Offset(offset), Topic: &topicName},
-				Timestamp:      time.Now(),
-				Key:            []byte(strconv.Itoa(i)),
-			},
-			processDelay: time.Duration(randDelayMillis) * time.Millisecond,
-		})
-	}
+	mc := newMockCluster(t)
+	topicName := newMockTopic(t, mc, 3)
+	client := newMockClusterClient(t, mc)
+	writeKeyedMessages(t, client, topicName, messageCount)
 
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	consumer := mock_confluent.NewMockKafkaConsumer(ctrl)
-	consumer.EXPECT().SubscribeTopics(gomock.Any(), gomock.Any()).Times(1)
-	var consumerCalls []any
-	msgToDelay := make(map[key]time.Duration)
-	for i := range inputs {
-		input := inputs[i]
-		consumerCalls = append(consumerCalls, consumer.EXPECT().ReadMessage(gomock.Any()).Return(&input.msg, nil))
-		msgToDelay[key{partition: input.msg.TopicPartition.Partition, offset: int64(input.msg.TopicPartition.Offset)}] = input.processDelay
-	}
-	// consumer.ReadMessage may get called multiple times after messages have been exhausted (this setup is for that scenario)
-	consumerCalls = append(consumerCalls, consumer.EXPECT().ReadMessage(gomock.Any()).Return(nil, nil).AnyTimes())
-	// setup consumer so that it reads input.msg1, input.msg2....input.msgN
-	gomock.InOrder(
-		consumerCalls...,
-	)
-
-	consumer.EXPECT().StoreOffsets(gomock.Any()).MaxTimes(messageCount)
-
-	processor := timeDelayProcessor{
-		msgToDelay: msgToDelay,
-	}
-
-	r := KReader{
-		tCommitMgr: newTopicCommitMgr(),
-		consumer:   consumer,
-		topicConfig: ConsumerTopicConfig{
-			ReadTimeoutMillis: new(1),
-		},
-		logger: NoopLogger{},
-	}
-
-	wf := WorkFactory{
-		logger: NoopLogger{},
-		tp:     noop.TracerProvider{},
-		p:      propagation.TraceContext{},
-	}
-
+	processor := fakeProcessor{process: func(context.Context, *Message) error {
+		time.Sleep(time.Duration(rand.Intn(10)) * time.Millisecond)
+		return nil
+	}}
 	countMtx := sync.Mutex{}
 	processCount := atomic.Int64{}
 
@@ -458,31 +309,48 @@ func TestWork_WithDoneWithContext(t *testing.T) {
 	// Check that all have been seen after all messages are processed.
 	msgsSeen := map[string]bool{}
 
-	// we need to be in a concurrent environment so that we can simulate work happening simultaneously and finishing in orders
-	// different from how the messages are read from the topic.
-	// Additionally, we'll specify a callback function which will update as messages are processed
-	gopoolsize := 100
-	work, err := wf.Create(ConsumerTopicConfig{}, &processor, WithSpeedup(uint(gopoolsize)), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
+	work, err := NewWorkFactory(client).Create(mockReaderConfig(topicName), &processor, WithSpeedup(100), WithOnDone(func(ctx context.Context, msg *Message, _ error) {
 		countMtx.Lock()
 		processCount.Add(1)
 		msgsSeen[derefKey(msg.Key)] = true // Mark this context as seen
 		countMtx.Unlock()
 	}))
 	require.NoError(t, err)
-	work.reader = &r
 
-	ctx := t.Context()
+	ctx, cancel := context.WithCancel(t.Context())
+	// Run must return before the client (and its consumer) is closed
+	done := make(chan struct{})
+	defer func() { cancel(); <-done }()
 	go func() {
+		defer close(done)
 		work.Run(ctx, nil)
 	}()
 
 	// wait until all our input messages have been processed
-	require.Eventually(t, func() bool { return processCount.Load() == int64(len(inputs)) }, 10*time.Second, 100*time.Microsecond)
+	require.Eventually(t, func() bool { return processCount.Load() == int64(messageCount) }, 30*time.Second, 100*time.Microsecond)
 
 	// Make sure all messages were processed
-	for _, i := range inputs {
-		require.Contains(t, msgsSeen, string(i.msg.Key), "msg.Key not marked as seen (indicating it was not processed)")
+	countMtx.Lock()
+	defer countMtx.Unlock()
+	for i := range messageCount {
+		require.Contains(t, msgsSeen, strconv.Itoa(i), "msg.Key not marked as seen (indicating it was not processed)")
 	}
+}
+
+// writeKeyedMessages writes count messages keyed "0".."count-1" to topic, concurrently so large counts stay quick.
+func writeKeyedMessages(t *testing.T, client *Client, topic string, count int) {
+	t.Helper()
+	w, err := client.Writer(t.Context(), ProducerTopicConfig{ClientID: "writer", Topic: topic})
+	require.NoError(t, err)
+	var g errgroup.Group
+	g.SetLimit(100)
+	for i := range count {
+		g.Go(func() error {
+			_, err := w.WriteKey(t.Context(), strconv.Itoa(i), i)
+			return err
+		})
+	}
+	require.NoError(t, g.Wait())
 }
 
 func Test_busyLoopBreaker_waitRespectsMaxPause(t *testing.T) {
@@ -816,10 +684,8 @@ func (p *fakeProcessor) Process(ctx context.Context, msg *Message) error {
 
 func TestWork_DeadLetterSettings_SeededBeforeCallerOptions(t *testing.T) {
 	t.Run("caller option observes and can modify topicConfig DeadLetterTopicConfig", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
 		mockReader := &KReader{
 			tCommitMgr:  newTopicCommitMgr(),
-			consumer:    mock_confluent.NewMockKafkaConsumer(ctrl),
 			topicConfig: ConsumerTopicConfig{ReadTimeoutMillis: new(1)},
 			logger:      NoopLogger{},
 		}
@@ -947,3 +813,45 @@ func (c *recordingClient) Writer(_ context.Context, cfg ProducerTopicConfig, _ .
 }
 
 func (c *recordingClient) Close() error { return nil }
+
+// scriptedConsumer is a kafkaConsumer which returns msgs in order then times out, recording every StoreOffsets call.
+// It lets a test pin the read order and observe each stored offset, neither of which a mock cluster exposes.
+type scriptedConsumer struct {
+	kafkaConsumer
+	mu     sync.Mutex
+	msgs   []*kafka.Message
+	stored []kafka.TopicPartition
+}
+
+func (c *scriptedConsumer) SubscribeTopics([]string, kafka.RebalanceCb) error { return nil }
+
+func (c *scriptedConsumer) ReadMessage(time.Duration) (*kafka.Message, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.msgs) == 0 {
+		return nil, kafka.NewError(kafka.ErrTimedOut, "timed out", false)
+	}
+	msg := c.msgs[0]
+	c.msgs = c.msgs[1:]
+	return msg, nil
+}
+
+func (c *scriptedConsumer) StoreOffsets(offsets []kafka.TopicPartition) ([]kafka.TopicPartition, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stored = append(c.stored, offsets...)
+	return offsets, nil
+}
+
+func (c *scriptedConsumer) Close() error { return nil }
+
+// storedByPartition returns the stored offsets grouped by partition, in the order they were stored.
+func (c *scriptedConsumer) storedByPartition() map[int][]kafka.TopicPartition {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[int][]kafka.TopicPartition{}
+	for _, tp := range c.stored {
+		out[int(tp.Partition)] = append(out[int(tp.Partition)], tp)
+	}
+	return out
+}

@@ -1,7 +1,5 @@
 package zkafka
 
-//go:generate mockgen -package mock_confluent -destination=./mocks/confluent/kafka_producer.go . KafkaProducer
-
 import (
 	"context"
 	"errors"
@@ -35,17 +33,17 @@ type Writer interface {
 // static type checking for the convenient Writer interface
 var _ Writer = (*KWriter)(nil)
 
-type KafkaProducer interface {
+type kafkaProducer interface {
 	Produce(msg *kafka.Message, deliveryChan chan kafka.Event) error
 	Close()
 }
 
-var _ KafkaProducer = (*kafka.Producer)(nil)
+var _ kafkaProducer = (*kafka.Producer)(nil)
 
 // KWriter is a kafka producer. KWriter should be initialized from the Client to be usable
 type KWriter struct {
 	mu          sync.Mutex
-	producer    KafkaProducer
+	producer    kafkaProducer
 	topicConfig ProducerTopicConfig
 	marshaler   Marshaler
 	logger      Logger

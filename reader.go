@@ -1,6 +1,5 @@
 package zkafka
 
-//go:generate mockgen  -package mock_confluent  --destination=./mocks/confluent/kafka_consumer.go . KafkaConsumer
 //go:generate mockgen  --package=mock_zkafka  --destination=./mocks/mock_reader.go  . Reader
 
 import (
@@ -24,7 +23,7 @@ type Reader interface {
 // static type checking for the convenient Reader interface
 var _ Reader = (*KReader)(nil)
 
-type KafkaConsumer interface {
+type kafkaConsumer interface {
 	SubscribeTopics(topics []string, rebalanceCb kafka.RebalanceCb) error
 	ReadMessage(timeout time.Duration) (*kafka.Message, error)
 	Commit() ([]kafka.TopicPartition, error)
@@ -34,12 +33,12 @@ type KafkaConsumer interface {
 	AssignmentLost() bool
 }
 
-var _ KafkaConsumer = (*kafka.Consumer)(nil)
+var _ kafkaConsumer = (*kafka.Consumer)(nil)
 
 // KReader is a Reader implementation which allows for the subscription to multiple topics. It provides methods
 // for consuming messages from its subscribed topics and assigned partitions.
 type KReader struct {
-	consumer    KafkaConsumer
+	consumer    kafkaConsumer
 	topicConfig ConsumerTopicConfig
 	isClosed    bool
 

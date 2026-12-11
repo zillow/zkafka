@@ -6,7 +6,6 @@ import (
 	"context"
 	"sync"
 
-	"github.com/confluentinc/confluent-kafka-go/v2/kafka"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -66,26 +65,6 @@ func NewClient(conf Config, opts ...ClientOption) *Client {
 		p:                s.TextMapPropagator,
 		producerProvider: defaultConfluentProducerProvider{}.NewProducer,
 		consumerProvider: defaultConfluentConsumerProvider{}.NewConsumer,
-	}
-	if s.ConsumerProvider != nil {
-		provider := s.ConsumerProvider
-		c.consumerProvider = func(kConfigMap kafka.ConfigMap) (KafkaConsumer, error) {
-			configMap := map[string]any{}
-			for k, v := range kConfigMap {
-				configMap[k] = v
-			}
-			return provider(configMap)
-		}
-	}
-	if s.ProducerProvider != nil {
-		provider := s.ProducerProvider
-		c.producerProvider = func(kConfigMap kafka.ConfigMap) (KafkaProducer, error) {
-			configMap := map[string]any{}
-			for k, v := range kConfigMap {
-				configMap[k] = v
-			}
-			return provider(configMap)
-		}
 	}
 	return c
 }

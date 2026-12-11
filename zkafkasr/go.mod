@@ -6,7 +6,7 @@ require (
 	github.com/confluentinc/confluent-avro-go/v2 v2.32.0
 	github.com/confluentinc/confluent-kafka-go/v2 v2.16.1
 	github.com/stretchr/testify v1.12.1
-	github.com/zillow/zkafka/v3 v3.0.0
+	github.com/zillow/zkafka/v3 v3.0.0-alpha.1
 	google.golang.org/protobuf v1.36.12
 )
 

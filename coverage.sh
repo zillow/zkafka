@@ -19,12 +19,14 @@ root_res=$topdir/root.res
 sr_res=$topdir/sr.res
 source_res=$topdir/source.res
 testfmt_res=$topdir/testfmt.res
+fake_res=$topdir/fake.res
 
 # go cover formatted files
 root_out=$topdir/root.out
 sr_out=$topdir/sr.out
 source_out=$topdir/source.out
 testfmt_out=$topdir/testfmt.out
+fake_out=$topdir/fake.out
 
 cover_out=$topdir/cover.out
 
@@ -44,6 +46,10 @@ go tool test2json -t "$root_res" -test.v -test.coverprofile "$root_out"
 (cd "$topdir/testfmt" && go test -c -coverpkg=$pck1 -covermode=atomic -o "$testfmt_res" .)
 (cd "$topdir/testfmt" && go tool test2json -t "$testfmt_res" -test.v -test.coverprofile "$testfmt_out")
 
+# fakezkafka/ is its own module (an in-memory ClientProvider); its worker tests exercise zkafka.Work.
+(cd "$topdir/fakezkafka" && go test -c -coverpkg=$pck1 -covermode=atomic -o "$fake_res" .)
+(cd "$topdir/fakezkafka" && go tool test2json -t "$fake_res" -test.v -test.coverprofile "$fake_out")
+
 # delete aggregate file
 rm -f "$cover_out"
 
@@ -52,6 +58,7 @@ cat "$root_out" >> "$cover_out"
 tail -n+2 "$sr_out" >> "$cover_out"
 tail -n+2 "$source_out" >> "$cover_out"
 tail -n+2 "$testfmt_out" >> "$cover_out"
+tail -n+2 "$fake_out" >> "$cover_out"
 
 # print aggregated results (run from test/, which resolves both zkafka/v3 and zkafkasr)
 (cd "$topdir/test" && go tool cover -func="$cover_out")

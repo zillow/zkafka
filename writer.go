@@ -1,5 +1,7 @@
 package zkafka
 
+//go:generate mockgen --package=mock_zkafka --destination=./mocks/mock_writer.go . Writer
+
 import (
 	"context"
 	"errors"

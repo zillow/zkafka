@@ -1,6 +1,6 @@
 package zkafka
 
-//go:generate mockgen  --package=mock_zkafka  --destination=./mocks/mock_reader.go  . Reader
+//go:generate mockgen --package=mock_zkafka --destination=./mocks/mock_reader.go . Reader
 
 import (
 	"context"

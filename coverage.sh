@@ -9,6 +9,7 @@ export GOLANG_PROTOBUF_REGISTRATION_CONFLICT=ignore
 # golang packages that will be used for either testing or will be assessed for coverage
 pck1=github.com/zillow/zkafka/v3
 pcksr=github.com/zillow/zkafka/zkafkasr
+pckfake=github.com/zillow/zkafka/v3/fakezkafka
 # packages instrumented for coverage by every test binary
 coverpkgs=$pck1,$pcksr
 
@@ -46,9 +47,9 @@ go tool test2json -t "$root_res" -test.v -test.coverprofile "$root_out"
 (cd "$topdir/testfmt" && go test -c -coverpkg=$pck1 -covermode=atomic -o "$testfmt_res" .)
 (cd "$topdir/testfmt" && go tool test2json -t "$testfmt_res" -test.v -test.coverprofile "$testfmt_out")
 
-# fakezkafka/ is its own module (an in-memory ClientProvider); its worker tests exercise zkafka.Work.
-(cd "$topdir/fakezkafka" && go test -c -coverpkg=$pck1 -covermode=atomic -o "$fake_res" .)
-(cd "$topdir/fakezkafka" && go tool test2json -t "$fake_res" -test.v -test.coverprofile "$fake_out")
+# fakezkafka is a package in the root module; its worker tests also exercise zkafka.Work.
+go test -c -coverpkg=$pck1,$pckfake -covermode=atomic -o "$fake_res" $pckfake
+go tool test2json -t "$fake_res" -test.v -test.coverprofile "$fake_out"
 
 # delete aggregate file
 rm -f "$cover_out"

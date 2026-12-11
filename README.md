@@ -375,7 +375,7 @@ msg := &zkafka.Message{
 `Writer` implementations, such as an in-memory fake, can read the options a caller passed with
 `zkafka.NewWriteSettings(opts...)`, whose fields (for example `Headers`) are exported.
 
-For tests that run a `Work` end to end, [fakezkafka](fakezkafka/README.md) (`github.com/zillow/zkafka/fakezkafka`)
+For tests that run a `Work` end to end, [fakezkafka](fakezkafka/README.md) (`github.com/zillow/zkafka/v3/fakezkafka`)
 is an in-memory `ClientProvider` that backs each topic with an ordered slice, like a single-partition topic. It's cheaper
 but lower fidelity than a real `Client` pointed at confluent-kafka-go's `kafka.NewMockCluster`; its README lists what it
 doesn't simulate.

@@ -1,6 +1,6 @@
 # fakezkafka
 
-`go get github.com/zillow/zkafka/fakezkafka`
+`import "github.com/zillow/zkafka/v3/fakezkafka"`
 
 An in-memory `zkafka.ClientProvider` for tests. It is a cheap alternative to pointing a real `zkafka.Client` at
 confluent-kafka-go's `kafka.NewMockCluster`: there is no broker and no ~3s consumer group join, so a test that writes
@@ -10,7 +10,7 @@ It's lower fidelity than `MockCluster` because it implements the `zkafka.Reader`
 rather than running zkafka's own reader and writer over a kafka client. Each topic is an ordered slice of messages,
 which behaves most like a kafka topic with a single partition.
 
-Releases are tagged `fakezkafka/v0.0.X`, with no compatibility guarantees between them.
+It ships with zkafka, but its API isn't covered by zkafka's compatibility guarantees and may change in any release.
 
 ## Usage
 

@@ -196,13 +196,13 @@ func (c *ClientProvider) read(ctx context.Context, groupID, topicName string, of
 	return msg, nil
 }
 
-func (c *ClientProvider) write(ctx context.Context, key string, value any, config zkafka.ProducerTopicConfig, opts []zkafka.WriteOption) (zkafka.Response, error) {
+func (c *ClientProvider) write(ctx context.Context, key *string, value any, config zkafka.ProducerTopicConfig, opts []zkafka.WriteOption) (zkafka.Response, error) {
 	raw, err := marshal(config, value)
 	if err != nil {
 		return zkafka.Response{}, err
 	}
 
-	return c.writeMsg(ctx, &key, value, raw, config, opts)
+	return c.writeMsg(ctx, key, value, raw, config, opts)
 }
 
 func (c *ClientProvider) writeRaw(ctx context.Context, key *string, value []byte, config zkafka.ProducerTopicConfig, opts []zkafka.WriteOption) (zkafka.Response, error) {

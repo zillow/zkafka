@@ -14,11 +14,11 @@ type Writer struct {
 }
 
 func (w *Writer) Write(ctx context.Context, value any, opts ...zkafka.WriteOption) (zkafka.Response, error) {
-	return w.cp.write(ctx, "", value, w.config, opts)
+	return w.cp.write(ctx, nil, value, w.config, opts)
 }
 
 func (w *Writer) WriteKey(ctx context.Context, key string, value any, opts ...zkafka.WriteOption) (zkafka.Response, error) {
-	return w.cp.write(ctx, key, value, w.config, opts)
+	return w.cp.write(ctx, &key, value, w.config, opts)
 }
 
 func (w *Writer) WriteRaw(ctx context.Context, key *string, value []byte, opts ...zkafka.WriteOption) (zkafka.Response, error) {

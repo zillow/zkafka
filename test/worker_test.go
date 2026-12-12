@@ -1238,11 +1238,11 @@ func TestWork_LifecycleHooksCalledForEachItem_Reader(t *testing.T) {
 	wf := zkafka.NewWorkFactory(kcp, zkafka.WithLogger(l), func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = lm })
 	p := fakeProcessor{}
 
-	var numProcessedItems int32
+	var numProcessedItems atomic.Int32
 	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p,
 		zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
-			atomic.AddInt32(&numProcessedItems, 1)
+			numProcessedItems.Add(1)
 		}))
 	require.NoError(t, err)
 
@@ -1252,11 +1252,11 @@ func TestWork_LifecycleHooksCalledForEachItem_Reader(t *testing.T) {
 	})
 
 	require.Eventually(t, func() bool {
-		return int(atomic.LoadInt32(&numProcessedItems)) == numMsgs
+		return int(numProcessedItems.Load()) == numMsgs
 	}, time.Minute, time.Millisecond)
 	cancel()
 
-	require.Equal(t, numMsgs, int(atomic.LoadInt32(&numProcessedItems)))
+	require.Equal(t, numMsgs, int(numProcessedItems.Load()))
 
 	require.Len(t, lhState.preProMeta, numMsgs)
 	require.Len(t, lhState.postProMeta, numMsgs)
@@ -1310,11 +1310,11 @@ func TestWork_LifecycleHooksPostReadCanUpdateContext(t *testing.T) {
 		},
 	}
 
-	var numProcessedItems int32
+	var numProcessedItems atomic.Int32
 	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p,
 		zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
-			atomic.AddInt32(&numProcessedItems, 1)
+			numProcessedItems.Add(1)
 		}))
 	require.NoError(t, err)
 
@@ -1326,7 +1326,7 @@ func TestWork_LifecycleHooksPostReadCanUpdateContext(t *testing.T) {
 	})
 
 	require.Eventually(t, func() bool {
-		return int(atomic.LoadInt32(&numProcessedItems)) == numMsgs
+		return int(numProcessedItems.Load()) == numMsgs
 	}, time.Minute, time.Millisecond)
 	cancel()
 
@@ -1368,11 +1368,11 @@ func TestWork_LifecycleHooksPostReadErrorDoesntHaltProcessing(t *testing.T) {
 		},
 	}
 
-	var numProcessedItems int32
+	var numProcessedItems atomic.Int32
 	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p,
 		zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
-			atomic.AddInt32(&numProcessedItems, 1)
+			numProcessedItems.Add(1)
 		}))
 	require.NoError(t, err)
 
@@ -1384,7 +1384,7 @@ func TestWork_LifecycleHooksPostReadErrorDoesntHaltProcessing(t *testing.T) {
 	})
 
 	require.Eventually(t, func() bool {
-		return int(atomic.LoadInt32(&numProcessedItems)) == numMsgs
+		return int(numProcessedItems.Load()) == numMsgs
 	}, time.Minute, time.Millisecond)
 	cancel()
 	require.NoError(t, grp.Wait())
@@ -1422,10 +1422,10 @@ func TestWork_LifecycleHooksCalledForEachItem(t *testing.T) {
 	wf := zkafka.NewWorkFactory(qp, zkafka.WithLogger(l), func(s *zkafka.WorkFactorySettings) { s.LifecycleHooks = lh })
 	p := fakeProcessor{}
 
-	var numProcessedItems int32
+	var numProcessedItems atomic.Int32
 	w, err := wf.Create(zkafka.ConsumerTopicConfig{Topic: topicName, GroupID: "xxx"},
 		&p, zkafka.WithOnDone(func(ctx context.Context, msg *zkafka.Message, err error) {
-			atomic.AddInt32(&numProcessedItems, 1)
+			numProcessedItems.Add(1)
 		}))
 	require.NoError(t, err)
 
@@ -1435,7 +1435,7 @@ func TestWork_LifecycleHooksCalledForEachItem(t *testing.T) {
 	})
 
 	require.Eventually(t, func() bool {
-		return int(atomic.LoadInt32(&numProcessedItems)) == numMsgs
+		return int(numProcessedItems.Load()) == numMsgs
 	}, time.Minute, time.Millisecond)
 	cancel()
 

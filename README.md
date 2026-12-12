@@ -425,6 +425,12 @@ ccfg := ConsumerTopicConfig{
 
 #### V2 to V3
 
+```
+go get github.com/zillow/zkafka/v3@v3.0.0
+go get github.com/zillow/zkafka/zkafkasr@v1.0.0   # schema registry marshalers, if used
+go get github.com/zillow/zfmt/zfmtjson@v1.0.0     # or zfmtproto, zfmtavro, zfmtbytes, if used
+```
+
 1. **Module path & Go version:** Update imports from `github.com/zillow/zkafka/v2` to `github.com/zillow/zkafka/v3` (requires Go 1.27).
 2. **Marshalers & config files:** `Formatter`, `SchemaRegistry`, and `SchemaID` fields were removed from `ConsumerTopicConfig` and `ProducerTopicConfig`. Set `Marshaler` (via `zkafka.FromFormatter(...)` or `zkafkasr.New*Marshaler(...)`) or the per-direction `Marshal` / `Unmarshal` callbacks in code. Remove legacy `Formatter` / `SchemaRegistry` / `SchemaID` keys from JSON/YAML topic config files—Go's `encoding/json` ignores unknown fields by default, so leaving them behind would silently fall back to the default JSON marshaler.
 3. **Schema registry:** Move schema registry imports to `github.com/zillow/zkafka/zkafkasr` (`NewAvroMarshaler`, `NewProtoMarshaler`, `NewJSONMarshaler`).

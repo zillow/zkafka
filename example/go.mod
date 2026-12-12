@@ -4,9 +4,9 @@ go 1.27
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/zillow/zfmt/zfmtjson v1.0.0-alpha.2
+	github.com/zillow/zfmt/zfmtjson v1.0.0
 	github.com/zillow/zkafka/v3 v3.0.0
-	github.com/zillow/zkafka/zkafkasr v0.0.0
+	github.com/zillow/zkafka/zkafkasr v1.0.0
 )
 
 require (
@@ -54,7 +54,7 @@ require (
 // The zfmt formatter modules require Go 1.27, so this module does too. The zkafka module itself has no zfmt
 // dependency and stays on its own Go version.
 //
-// TODO: drop the zkafka replace directive once github.com/zillow/zkafka/v3 is released.
+// The replaces run the examples against the zkafka and zkafkasr in this repository.
 replace (
 	github.com/zillow/zkafka/v3 => ../
 	github.com/zillow/zkafka/zkafkasr => ../zkafkasr

@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 This project adheres to Semantic Versioning.
 
-## 3.0.0 (Unreleased)
+## 3.0.0 (2026-12-12)
 
 Breaking: formatter selection by `zfmt.FormatterType` string is replaced by marshaler values and per-direction
 callbacks passed in code, schema registry support moves to the separate `github.com/zillow/zkafka/zkafkasr` module,
@@ -22,7 +22,7 @@ options become settings structs with unused helpers removed, and the root module
 3. New `Formatter` interface for topic-agnostic formatters (`Marshal(v any) ([]byte, error)`,
    `Unmarshal(data []byte, v any) error`), matching `zsqs`'s `Formatter`, along with `FromFormatter(f)` to adapt a
    `Formatter` to a `Marshaler`. Every zfmt formatter module (`zfmtjson`, `zfmtproto`, `zfmtavro`, `zfmtbytes`,
-   `v1.0.0-alpha.2` and later) satisfies `Formatter`. The method is spelled `Marshal`: the legacy root
+   v1.0.0 and later) satisfies `Formatter`. The method is spelled `Marshal`: the legacy root
    `github.com/zillow/zfmt` v1.x module used `Marshall`, so custom formatters must rename it and legacy root `zfmt` v1.x
    formatters do not satisfy `Formatter`.
 4. Per-direction callbacks override `Marshaler` when set:

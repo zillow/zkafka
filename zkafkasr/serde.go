@@ -2,6 +2,7 @@ package zkafkasr
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/zillow/zkafka/v3"
 )
@@ -36,4 +37,14 @@ func (m serdeMarshaler) Unmarshal(req zkafka.UnmarshalRequest) error {
 		return fmt.Errorf("zkafkasr: deserialize %s for topic %s: %w", m.format, req.Topic, err)
 	}
 	return nil
+}
+
+// closeAll returns a cleanup that closes each serde. A serde's Close only releases what the serde created itself,
+// never the schema registry client passed to it, so a caller's Config.Client and the client shared per URL stay open.
+func closeAll(serdes ...io.Closer) func() {
+	return func() {
+		for _, s := range serdes {
+			_ = s.Close() // errors only when closing a client the serde owns, which these never do
+		}
+	}
 }

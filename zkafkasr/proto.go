@@ -10,14 +10,16 @@ import (
 
 // NewProtoMarshaler returns a zkafka.Marshaler for generated protobuf messages. The schema comes from the
 // message type, so cfg.Serialization.Schema and cfg.Deserialization.Schema are ignored.
-func NewProtoMarshaler(cfg Config) (zkafka.Marshaler, error) {
+//
+// Call cleanup at teardown to close the serializer and deserializer. It leaves the schema registry client open.
+func NewProtoMarshaler(cfg Config) (zkafka.Marshaler, func(), error) {
 	cl, err := cfg.client()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	deser, err := protobuf.NewDeserializer(cl, serde.ValueSerde, protobuf.NewDeserializerConfig())
 	if err != nil {
-		return nil, fmt.Errorf("zkafkasr: create protobuf deserializer: %w", err)
+		return nil, nil, fmt.Errorf("zkafkasr: create protobuf deserializer: %w", err)
 	}
 	deser.SubjectNameStrategy = cfg.subjectNameStrategy()
 	serConfig := protobuf.NewSerializerConfig()
@@ -25,8 +27,9 @@ func NewProtoMarshaler(cfg Config) (zkafka.Marshaler, error) {
 	serConfig.NormalizeSchemas = true
 	ser, err := protobuf.NewSerializer(cl, serde.ValueSerde, serConfig)
 	if err != nil {
-		return nil, fmt.Errorf("zkafkasr: create protobuf serializer: %w", err)
+		closeAll(deser)()
+		return nil, nil, fmt.Errorf("zkafkasr: create protobuf serializer: %w", err)
 	}
 	ser.SubjectNameStrategy = cfg.subjectNameStrategy()
-	return serdeMarshaler{format: "protobuf", ser: ser, deser: deser}, nil
+	return serdeMarshaler{format: "protobuf", ser: ser, deser: deser}, closeAll(ser, deser), nil
 }

@@ -549,12 +549,13 @@ func setupLargeAvroBenchmark(b *testing.B) (zkafka.Marshaler, []byte, largePrope
 	writerSchema := buildLargePropertyAvroSchema(false)
 	readerSchema := buildLargePropertyAvroSchema(true)
 
-	m, err := NewAvroMarshaler(Config{
+	m, cleanup, err := NewAvroMarshaler(Config{
 		Client:          cl,
 		Serialization:   SerializationConfig{AutoRegisterSchemas: true, Schema: writerSchema},
 		Deserialization: DeserializationConfig{Schema: readerSchema},
 	})
 	require.NoError(b, err)
+	b.Cleanup(cleanup)
 
 	sample := sampleLargePropertyChangeRecord()
 	payload, err := m.Marshal(zkafka.MarshalRequest{Topic: "property-changes", Value: sample})

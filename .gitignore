@@ -41,3 +41,5 @@ testdata/fuzz
 
 
 plan/
+# Claude Code worktrees
+.claude/worktrees/

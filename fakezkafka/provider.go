@@ -39,7 +39,7 @@ func NewClientProvider() *ClientProvider {
 
 // Reader returns a reader for a group for a topic that is set to consume from the beginning of the topic or the end per the provided
 // ConsumerTopicConfig also creates a reader with a default readTimeout of 100 milliseconds.
-func (c *ClientProvider) Reader(ctx context.Context, topicConfig zkafka.ConsumerTopicConfig, _ ...zkafka.ReaderOption) (zkafka.Reader, error) {
+func (c *ClientProvider) Reader(ctx context.Context, topicConfig zkafka.ConsumerTopicConfig, opts ...zkafka.ReaderOption) (zkafka.Reader, error) {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
 
@@ -56,7 +56,7 @@ func (c *ClientProvider) Reader(ctx context.Context, topicConfig zkafka.Consumer
 	if topicConfig.ReadTimeoutMillis != nil {
 		readTimeout = time.Millisecond * time.Duration(*topicConfig.ReadTimeoutMillis)
 	}
-	reader := newReader(topicConfig, c, initialOffset, readTimeout)
+	reader := newReader(topicConfig, c, initialOffset, readTimeout, readerMarshaler(topicConfig, opts))
 	for _, t := range getTopics(topicConfig) {
 		td := c.getTopicData(ctx, t)
 		gd := td.GroupData(ctx, topicConfig.GroupID)
@@ -214,6 +214,7 @@ func (c *ClientProvider) writeMsg(ctx context.Context, key *string, value any, r
 	defer c.mtx.Unlock()
 
 	// writeRaw doesn't need the writer's marshaler for serialization. For convenience, it's attached to the message so Decode works without using a Reader
+	// (TopicMessages, MsgAtOffset). Reader.Read replaces it with the reader's marshaler, as a real kafka consumer would.
 	mHolder := message{
 		key:       key,
 		value:     raw,

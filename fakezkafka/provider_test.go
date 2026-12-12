@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"github.com/zillow/zkafka/v3/fakezkafka"
 	"github.com/zillow/zkafka/v3"
+	"github.com/zillow/zkafka/v3/fakezkafka"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -422,7 +422,9 @@ func Test_StoredMessagesCarryTopicAndOffset(t *testing.T) {
 	_, err = writer.Write(ctx, input)
 	require.NoError(t, err)
 
-	reader, err := cp.Reader(ctx, earliest(topic))
+	rc := earliest(topic)
+	rc.Marshaler = m
+	reader, err := cp.Reader(ctx, rc)
 	require.NoError(t, err)
 	read, err := reader.Read(ctx)
 	require.NoError(t, err)
@@ -454,4 +456,139 @@ func Test_StoredMessagesCarryTopicAndOffset(t *testing.T) {
 		require.Equal(t, input, got)
 	}
 	require.Equal(t, []string{topic, topic, topic, topic}, m.unmarshalTopics)
+}
+
+type jsonFormatter struct{}
+
+func (jsonFormatter) Marshal(v any) ([]byte, error)      { return json.Marshal(v) }
+func (jsonFormatter) Unmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
+
+// stringFormatter writes a string value's bytes as is.
+type stringFormatter struct{}
+
+func (stringFormatter) Marshal(v any) ([]byte, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, errors.New("stringFormatter: value must be a string")
+	}
+	return []byte(s), nil
+}
+
+func (stringFormatter) Unmarshal(data []byte, v any) error {
+	p, ok := v.(*string)
+	if !ok {
+		return errors.New("stringFormatter: target must be a *string")
+	}
+	*p = string(data)
+	return nil
+}
+
+func Test_ReaderAndWriterWithJSONFormatterRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	cp := fakezkafka.NewClientProvider()
+	m := zkafka.FromFormatter(jsonFormatter{})
+
+	writer, err := cp.Writer(ctx, zkafka.ProducerTopicConfig{ClientID: "x", Topic: "topic1", Marshaler: m})
+	require.NoError(t, err)
+	input := DummyMessage{A: "xxx"}
+	_, err = writer.Write(ctx, input)
+	require.NoError(t, err)
+
+	rc := earliest("topic1")
+	rc.Marshaler = m
+	reader, err := cp.Reader(ctx, rc)
+	require.NoError(t, err)
+	msg, err := reader.Read(ctx)
+	require.NoError(t, err)
+
+	got := DummyMessage{}
+	require.NoError(t, msg.Decode(&got))
+	require.Equal(t, input, got)
+}
+
+func Test_ReaderDecodesWithItsOwnMarshalerNotTheWriters(t *testing.T) {
+	ctx := t.Context()
+	cp := fakezkafka.NewClientProvider()
+
+	writer, err := cp.Writer(ctx, zkafka.ProducerTopicConfig{
+		ClientID:  "x",
+		Topic:     "topic1",
+		Marshaler: zkafka.FromFormatter(stringFormatter{}),
+	})
+	require.NoError(t, err)
+	_, err = writer.Write(ctx, "not json")
+	require.NoError(t, err)
+
+	rc := earliest("topic1")
+	rc.Marshaler = zkafka.FromFormatter(jsonFormatter{})
+	reader, err := cp.Reader(ctx, rc)
+	require.NoError(t, err)
+	msg, err := reader.Read(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []byte("not json"), msg.Value)
+
+	got := DummyMessage{}
+	var syntaxErr *json.SyntaxError
+	require.ErrorAs(t, msg.Decode(&got), &syntaxErr)
+}
+
+func Test_ReaderMarshalerPrecedence(t *testing.T) {
+	recorded := func(name string, calls *[]string) func([]byte, any) error {
+		return func(data []byte, v any) error {
+			*calls = append(*calls, name)
+			return json.Unmarshal(data, v)
+		}
+	}
+	type testCase struct {
+		name   string
+		config func(cfg *zkafka.ConsumerTopicConfig, calls *[]string)
+		opts   func(calls *[]string) []zkafka.ReaderOption
+		want   []string
+	}
+	for _, tc := range []testCase{
+		{
+			name: "config Unmarshal over config Marshaler",
+			config: func(cfg *zkafka.ConsumerTopicConfig, calls *[]string) {
+				cfg.Marshaler = zkafka.FromFormatter(stringFormatter{})
+				cfg.Unmarshal = recorded("config.Unmarshal", calls)
+			},
+			want: []string{"config.Unmarshal"},
+		},
+		{
+			name: "ReaderOption over config",
+			config: func(cfg *zkafka.ConsumerTopicConfig, calls *[]string) {
+				cfg.Unmarshal = recorded("config.Unmarshal", calls)
+			},
+			opts: func(calls *[]string) []zkafka.ReaderOption {
+				return []zkafka.ReaderOption{func(s *zkafka.ReaderSettings) { s.Unmarshal = recorded("option.Unmarshal", calls) }}
+			},
+			want: []string{"option.Unmarshal"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cp := fakezkafka.NewClientProvider()
+			writer, err := cp.Writer(ctx, zkafka.ProducerTopicConfig{ClientID: "x", Topic: "topic1"})
+			require.NoError(t, err)
+			_, err = writer.Write(ctx, DummyMessage{A: "xxx"})
+			require.NoError(t, err)
+
+			var calls []string
+			rc := earliest("topic1")
+			tc.config(&rc, &calls)
+			var opts []zkafka.ReaderOption
+			if tc.opts != nil {
+				opts = tc.opts(&calls)
+			}
+			reader, err := cp.Reader(ctx, rc, opts...)
+			require.NoError(t, err)
+			msg, err := reader.Read(ctx)
+			require.NoError(t, err)
+
+			got := DummyMessage{}
+			require.NoError(t, msg.Decode(&got))
+			require.Equal(t, DummyMessage{A: "xxx"}, got)
+			require.Equal(t, tc.want, calls)
+		})
+	}
 }

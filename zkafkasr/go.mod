@@ -6,7 +6,7 @@ require (
 	github.com/confluentinc/confluent-avro-go/v2 v2.32.0
 	github.com/confluentinc/confluent-kafka-go/v2 v2.16.1
 	github.com/stretchr/testify v1.12.1
-	github.com/zillow/zkafka/v3 v3.0.0-alpha.1
+	github.com/zillow/zkafka/v3 v3.0.0
 	google.golang.org/protobuf v1.36.12
 )
 
@@ -50,6 +50,8 @@ require (
 // The schema registry marshalers live in their own module so that zkafka users who do not use Confluent
 // Schema Registry never pull avro, protobuf, or JSON schema serdes into their module graph.
 //
-// Release ordering: tag github.com/zillow/zkafka/v3 v3.0.0 first, drop this replace directive,
-// then tag zkafkasr/v1.0.0.
+// The replace builds zkafkasr against the zkafka in this repository, so a change to both is tested together and
+// coverage.sh can attribute coverage to the root module's files. Go ignores it for modules that depend on zkafkasr,
+// which resolve the required zkafka/v3 version. Release ordering: tag github.com/zillow/zkafka/v3 first, then
+// zkafkasr at a commit whose requirement above names that release.
 replace github.com/zillow/zkafka/v3 => ../

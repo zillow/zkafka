@@ -30,7 +30,7 @@ func main() {
 
 	// The schema registry marshaler is built up front, so a bad config (no URL, an invalid schema) fails here
 	// rather than when the first message is decoded.
-	marshaler, cleanupMarshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
+	marshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
 		URL: "http://localhost:8081",
 		Deserialization: zkafkasr.DeserializationConfig{
 			// When using avro schema registry, you must specify the schema to read into. In this case,
@@ -41,7 +41,6 @@ func main() {
 	if err != nil {
 		log.Panic(err)
 	}
-	defer cleanupMarshaler()
 
 	topicConfig := zkafka.ConsumerTopicConfig{
 		// ClientID is used for caching inside zkafka, and observability within streamz dashboards. But it's not an important

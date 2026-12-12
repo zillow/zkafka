@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/confluentinc/confluent-kafka-go/v2/schemaregistry"
 	"github.com/stretchr/testify/require"
 	"github.com/zillow/zkafka/v3"
 )
@@ -12,13 +11,12 @@ import (
 // newTestAvroMarshaler builds an avro marshaler on a mock registry private to the test.
 func newTestAvroMarshaler(t *testing.T, writer, reader string, autoRegister bool) *avroMarshaler {
 	t.Helper()
-	m, cleanup, err := NewAvroMarshaler(Config{
+	m, err := NewAvroMarshaler(Config{
 		Client:          mockClient(t),
 		Serialization:   SerializationConfig{AutoRegisterSchemas: autoRegister, Schema: writer},
 		Deserialization: DeserializationConfig{Schema: reader},
 	})
 	require.NoError(t, err)
-	t.Cleanup(cleanup)
 	am, ok := m.(*avroMarshaler)
 	require.True(t, ok)
 	return am
@@ -40,11 +38,10 @@ func TestNewAvroMarshaler_RejectsInvalidConfig(t *testing.T) {
 			cfg := tt.cfg
 
 			// act
-			m, cleanup, err := NewAvroMarshaler(cfg)
+			m, err := NewAvroMarshaler(cfg)
 
 			// assert
 			require.Nil(t, m)
-			require.Nil(t, cleanup)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
@@ -119,12 +116,10 @@ func TestAvroMarshaler_Unmarshal_CachesResolvedSchemaBySchemaID(t *testing.T) {
 func TestAvroMarshaler_SharedClientAcrossWriterAndReader(t *testing.T) {
 	// arrange
 	cl := mockClient(t)
-	writer, writerCleanup, err := NewAvroMarshaler(Config{Client: cl, Serialization: SerializationConfig{AutoRegisterSchemas: true, Schema: testAvroSchemaV1}})
+	writer, err := NewAvroMarshaler(Config{Client: cl, Serialization: SerializationConfig{AutoRegisterSchemas: true, Schema: testAvroSchemaV1}})
 	require.NoError(t, err)
-	t.Cleanup(writerCleanup)
-	reader, readerCleanup, err := NewAvroMarshaler(Config{Client: cl, Deserialization: DeserializationConfig{Schema: testAvroSchemaV1}})
+	reader, err := NewAvroMarshaler(Config{Client: cl, Deserialization: DeserializationConfig{Schema: testAvroSchemaV1}})
 	require.NoError(t, err)
-	t.Cleanup(readerCleanup)
 	payload, err := writer.Marshal(zkafka.MarshalRequest{Topic: "topic", Value: testAvroEventV1{ID: "shared", Count: 2}})
 	require.NoError(t, err)
 
@@ -134,44 +129,6 @@ func TestAvroMarshaler_SharedClientAcrossWriterAndReader(t *testing.T) {
 
 	// assert
 	require.NoError(t, err)
-	require.Equal(t, testAvroEventV1{ID: "shared", Count: 2}, out)
-}
-
-// closeRecordingClient records Close, which the mock registry client otherwise ignores.
-type closeRecordingClient struct {
-	schemaregistry.Client
-	closed bool
-}
-
-func (c *closeRecordingClient) Close() error {
-	c.closed = true
-	return c.Client.Close()
-}
-
-func TestCleanup_LeavesTheSchemaRegistryClientOpen(t *testing.T) {
-	// arrange
-	cl := &closeRecordingClient{Client: mockClient(t)}
-	writer, writerCleanup, err := NewAvroMarshaler(Config{Client: cl, Serialization: SerializationConfig{AutoRegisterSchemas: true, Schema: testAvroSchemaV1}})
-	require.NoError(t, err)
-	_, protoCleanup, err := NewProtoMarshaler(Config{Client: cl})
-	require.NoError(t, err)
-	_, jsonCleanup, err := NewJSONMarshaler(Config{Client: cl})
-	require.NoError(t, err)
-	payload, err := writer.Marshal(zkafka.MarshalRequest{Topic: "topic", Value: testAvroEventV1{ID: "shared", Count: 2}})
-	require.NoError(t, err)
-
-	// act: each cleanup runs twice, which must be safe
-	for _, cleanup := range []func(){writerCleanup, protoCleanup, jsonCleanup, writerCleanup, protoCleanup, jsonCleanup} {
-		cleanup()
-	}
-
-	// assert
-	require.False(t, cl.closed, "cleanup closed a client the marshaler doesn't own")
-	reader, readerCleanup, err := NewAvroMarshaler(Config{Client: cl, Deserialization: DeserializationConfig{Schema: testAvroSchemaV1}})
-	require.NoError(t, err)
-	t.Cleanup(readerCleanup)
-	var out testAvroEventV1
-	require.NoError(t, reader.Unmarshal(zkafka.UnmarshalRequest{Topic: "topic", Data: payload, Target: &out}))
 	require.Equal(t, testAvroEventV1{ID: "shared", Count: 2}, out)
 }
 

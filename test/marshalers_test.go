@@ -17,26 +17,23 @@ func (jsonFormatter) Unmarshal(b []byte, v any) error   { return json.Unmarshal(
 // newAvroMarshaler builds a schema registry avro marshaler, failing the test if the config is rejected.
 func newAvroMarshaler(t testing.TB, cfg zkafkasr.Config) zkafka.Marshaler {
 	t.Helper()
-	m, cleanup, err := zkafkasr.NewAvroMarshaler(cfg)
+	m, err := zkafkasr.NewAvroMarshaler(cfg)
 	require.NoError(t, err)
-	t.Cleanup(cleanup)
 	return m
 }
 
 // newProtoMarshaler builds a schema registry protobuf marshaler, failing the test if the config is rejected.
 func newProtoMarshaler(t testing.TB, cfg zkafkasr.Config) zkafka.Marshaler {
 	t.Helper()
-	m, cleanup, err := zkafkasr.NewProtoMarshaler(cfg)
+	m, err := zkafkasr.NewProtoMarshaler(cfg)
 	require.NoError(t, err)
-	t.Cleanup(cleanup)
 	return m
 }
 
 // newJSONMarshaler builds a schema registry JSON schema marshaler, failing the test if the config is rejected.
 func newJSONMarshaler(t testing.TB, cfg zkafkasr.Config) zkafka.Marshaler {
 	t.Helper()
-	m, cleanup, err := zkafkasr.NewJSONMarshaler(cfg)
+	m, err := zkafkasr.NewJSONMarshaler(cfg)
 	require.NoError(t, err)
-	t.Cleanup(cleanup)
 	return m
 }

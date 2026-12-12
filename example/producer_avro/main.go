@@ -18,7 +18,7 @@ func main() {
 	ctx := context.Background()
 	// The schema registry marshaler is built up front, so a bad config (no URL, an invalid schema) fails here
 	// rather than on the first write.
-	marshaler, cleanupMarshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
+	marshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
 		URL: "http://localhost:8081",
 		Serialization: zkafkasr.SerializationConfig{
 			// This likely isn't needed in production. A typical workflow involves registering
@@ -32,7 +32,6 @@ func main() {
 	if err != nil {
 		log.Panic(err)
 	}
-	defer cleanupMarshaler()
 	writer, err := zkafka.NewClient(zkafka.Config{
 		BootstrapServers: []string{"localhost:29092"},
 	}).Writer(ctx, zkafka.ProducerTopicConfig{

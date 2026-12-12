@@ -9,9 +9,8 @@ import (
 
 func newTestJSONMarshaler(t *testing.T) zkafka.Marshaler {
 	t.Helper()
-	m, cleanup, err := NewJSONMarshaler(Config{Client: mockClient(t), Serialization: SerializationConfig{AutoRegisterSchemas: true}})
+	m, err := NewJSONMarshaler(Config{Client: mockClient(t), Serialization: SerializationConfig{AutoRegisterSchemas: true}})
 	require.NoError(t, err)
-	t.Cleanup(cleanup)
 	return m
 }
 

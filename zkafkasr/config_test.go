@@ -85,12 +85,12 @@ func TestConfig_client_RequiresURLOrClient(t *testing.T) {
 func TestConstructors_RequireURLOrClient(t *testing.T) {
 	tests := []struct {
 		name string
-		ctor func(Config) (any, func(), error)
+		ctor func(Config) (any, error)
 		cfg  Config
 	}{
-		{name: "avro", ctor: func(c Config) (any, func(), error) { return NewAvroMarshaler(c) }, cfg: Config{Serialization: SerializationConfig{Schema: testAvroSchemaV1}}},
-		{name: "protobuf", ctor: func(c Config) (any, func(), error) { return NewProtoMarshaler(c) }},
-		{name: "JSON schema", ctor: func(c Config) (any, func(), error) { return NewJSONMarshaler(c) }},
+		{name: "avro", ctor: func(c Config) (any, error) { return NewAvroMarshaler(c) }, cfg: Config{Serialization: SerializationConfig{Schema: testAvroSchemaV1}}},
+		{name: "protobuf", ctor: func(c Config) (any, error) { return NewProtoMarshaler(c) }},
+		{name: "JSON schema", ctor: func(c Config) (any, error) { return NewJSONMarshaler(c) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -98,11 +98,10 @@ func TestConstructors_RequireURLOrClient(t *testing.T) {
 			cfg := tt.cfg
 
 			// act
-			m, cleanup, err := tt.ctor(cfg)
+			m, err := tt.ctor(cfg)
 
 			// assert
 			require.Nil(t, m)
-			require.Nil(t, cleanup)
 			require.ErrorContains(t, err, "no schema registry URL or Client provided")
 		})
 	}

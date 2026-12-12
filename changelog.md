@@ -53,10 +53,8 @@ options become settings structs with unused helpers removed, and the root module
 
 1. Separate Go module `github.com/zillow/zkafka/zkafkasr` (`zkafkasr/go.mod`) provides `NewAvroMarshaler`,
    `NewProtoMarshaler` and `NewJSONMarshaler`, each taking a `zkafkasr.Config` (was `zkafka.SchemaRegistryConfig`) and
-   returning `(zkafka.Marshaler, func(), error)`. The cleanup closes the marshaler's serializer and deserializer (not
-   the schema registry client) and fits wire's provider cleanup convention. A missing URL, an avro marshaler with
-   neither schema set, or an avro schema that doesn't parse is an error at construction rather than on the first read
-   or write.
+   returning `(zkafka.Marshaler, error)`. A missing URL, an avro marshaler with neither schema set, or an avro schema
+   that doesn't parse is an error at construction rather than on the first read or write.
 2. When `Config.Client` is nil, `zkafkasr` shares one `schemaregistry.Client` (and its schema and ID caches) per `URL`
    across marshalers. Set `Config.Client` to supply an explicit client instance.
 3. The avro marshaler uses confluent-kafka-go's `serde/avrov3`, backed by

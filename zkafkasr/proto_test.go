@@ -10,9 +10,8 @@ import (
 
 func newTestProtoMarshaler(t *testing.T) zkafka.Marshaler {
 	t.Helper()
-	m, cleanup, err := NewProtoMarshaler(Config{Client: mockClient(t), Serialization: SerializationConfig{AutoRegisterSchemas: true}})
+	m, err := NewProtoMarshaler(Config{Client: mockClient(t), Serialization: SerializationConfig{AutoRegisterSchemas: true}})
 	require.NoError(t, err)
-	t.Cleanup(cleanup)
 	return m
 }
 

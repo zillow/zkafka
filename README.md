@@ -327,21 +327,18 @@ module, which pulls those in only for services that depend on it.
 Module `github.com/zillow/zkafka/zkafkasr` provides marshalers that speak to Confluent schema registry,
 prefixing each payload with the registered schema ID: `zkafkasr.NewAvroMarshaler`, `zkafkasr.NewProtoMarshaler`
 and `zkafkasr.NewJSONMarshaler`. Each takes a `zkafkasr.Config` and returns an error for an invalid one, such as a
-missing URL or an avro schema that doesn't parse, so misconfiguration surfaces at startup. Each also returns a cleanup
-func that closes the marshaler's serializer and deserializer; call it at teardown. The `(value, cleanup, error)` shape
-matches what wire expects from a provider:
+missing URL or an avro schema that doesn't parse, so misconfiguration surfaces at startup:
 
 ```go
 import "github.com/zillow/zkafka/zkafkasr"
 
-marshaler, cleanup, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
+marshaler, err := zkafkasr.NewAvroMarshaler(zkafkasr.Config{
    URL:             "http://localhost:8081",
    Deserialization: zkafkasr.DeserializationConfig{Schema: eventSchema},
 })
 if err != nil {
    return err
 }
-defer cleanup()
 ccfg := zkafka.ConsumerTopicConfig{
    ClientID:  "myclientid",
    GroupID:   "mygroup",
@@ -352,7 +349,6 @@ ccfg := zkafka.ConsumerTopicConfig{
 
 When `Config.Client` is nil, `zkafkasr` shares one `schemaregistry.Client` (and its schema/ID caches) per `URL`
 across marshalers. Set `Config.Client` to supply your own client instance (for example with custom auth or TLS).
-Cleanup never closes the schema registry client, whether shared or your own.
 
 The avro marshaler writes with `Serialization.Schema` and reads into `Deserialization.Schema`, resolving each
 message's writer schema against it so compatible schema evolution works. It encodes with

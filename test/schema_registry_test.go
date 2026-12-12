@@ -81,11 +81,10 @@ func Test_SchemaRegistry_Avro_AutoRegisterSchemas_RequiresSchemaSpecification(t 
 	}
 
 	// act
-	m, cleanup, err := zkafkasr.NewAvroMarshaler(cfg)
+	m, err := zkafkasr.NewAvroMarshaler(cfg)
 
 	// assert
 	require.Nil(t, m)
-	require.Nil(t, cleanup)
 	require.ErrorContains(t, err, "requires Serialization.Schema, Deserialization.Schema or both")
 }
 

@@ -1,6 +1,7 @@
 package fakezkafka_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -589,6 +590,66 @@ func Test_ReaderMarshalerPrecedence(t *testing.T) {
 			require.NoError(t, msg.Decode(&got))
 			require.Equal(t, DummyMessage{A: "xxx"}, got)
 			require.Equal(t, tc.want, calls)
+		})
+	}
+}
+
+func Test_WriteKeyHandlingMatchesZkafka(t *testing.T) {
+	type testCase struct {
+		name    string
+		write   func(ctx context.Context, w zkafka.Writer) error
+		wantKey *string
+	}
+	for _, tc := range []testCase{
+		{
+			name: "Write is keyless",
+			write: func(ctx context.Context, w zkafka.Writer) error {
+				_, err := w.Write(ctx, DummyMessage{A: "x"})
+				return err
+			},
+			wantKey: nil,
+		},
+		{
+			name: "WriteKey with an empty key keeps it",
+			write: func(ctx context.Context, w zkafka.Writer) error {
+				_, err := w.WriteKey(ctx, "", DummyMessage{A: "x"})
+				return err
+			},
+			wantKey: new(""),
+		},
+		{
+			name: "WriteKey",
+			write: func(ctx context.Context, w zkafka.Writer) error {
+				_, err := w.WriteKey(ctx, "k", DummyMessage{A: "x"})
+				return err
+			},
+			wantKey: new("k"),
+		},
+		{
+			name: "WriteRaw with a nil key is keyless",
+			write: func(ctx context.Context, w zkafka.Writer) error {
+				_, err := w.WriteRaw(ctx, nil, []byte(`{}`))
+				return err
+			},
+			wantKey: nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cp := fakezkafka.NewClientProvider()
+			writer, err := cp.Writer(ctx, zkafka.ProducerTopicConfig{ClientID: "x", Topic: "topic1"})
+			require.NoError(t, err)
+			require.NoError(t, tc.write(ctx, writer))
+
+			stored, err := cp.MsgAtOffset(ctx, "topic1", 0)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantKey, stored.Key)
+
+			reader, err := cp.Reader(ctx, earliest("topic1"))
+			require.NoError(t, err)
+			read, err := reader.Read(ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantKey, read.Key)
 		})
 	}
 }

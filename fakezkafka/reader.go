@@ -22,10 +22,11 @@ type Reader struct {
 	topicsToOffset         map[string]int
 	readTimeout            time.Duration
 	isClosed               bool
+	marshaler              zkafka.Marshaler
 }
 
-func newReader(config zkafka.ConsumerTopicConfig, cp *ClientProvider, topicsToOffset map[string]int, readTimeout time.Duration) *Reader {
-	return &Reader{config: config, cp: cp, topicsToOffset: topicsToOffset, readTimeout: readTimeout, topics: getTopics(config)}
+func newReader(config zkafka.ConsumerTopicConfig, cp *ClientProvider, topicsToOffset map[string]int, readTimeout time.Duration, marshaler zkafka.Marshaler) *Reader {
+	return &Reader{config: config, cp: cp, topicsToOffset: topicsToOffset, readTimeout: readTimeout, topics: getTopics(config), marshaler: marshaler}
 }
 
 // Read returns a zkafka.Message if there are any to be consumed on the topic. It also cycles through the topics, meaning
@@ -45,6 +46,7 @@ func (r *Reader) Read(ctx context.Context) (*zkafka.Message, error) {
 		return nil, nil
 	}
 	r.topicsToOffset[topic]++
+	msg.Marshaler = r.marshaler
 
 	return msg, nil
 }
@@ -89,4 +91,32 @@ func getTopics(p zkafka.ConsumerTopicConfig) []string {
 	topics = append(topics, p.Topics...)
 
 	return topics
+}
+
+// readerMarshaler resolves the marshaler a reader decodes with, using the same precedence as zkafka's reader:
+// ReaderOption settings over the topic config, and Unmarshal over Marshaler over JSON.
+func readerMarshaler(config zkafka.ConsumerTopicConfig, opts []zkafka.ReaderOption) zkafka.Marshaler {
+	s := zkafka.ReaderSettings{Marshaler: config.Marshaler, Unmarshal: config.Unmarshal}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&s)
+		}
+	}
+	base := s.Marshaler
+	if base == nil {
+		base = zkafka.FromFormatter(jsonFormatter{})
+	}
+	if s.Unmarshal == nil {
+		return base
+	}
+	return unmarshalOverride{Marshaler: base, unmarshal: s.Unmarshal}
+}
+
+type unmarshalOverride struct {
+	zkafka.Marshaler
+	unmarshal func(data []byte, v any) error
+}
+
+func (u unmarshalOverride) Unmarshal(req zkafka.UnmarshalRequest) error {
+	return u.unmarshal(req.Data, req.Target)
 }

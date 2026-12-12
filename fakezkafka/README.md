@@ -54,12 +54,15 @@ What it doesn't simulate:
   past an unfinished message here, but not against kafka.
 - **The broker.** Topics are created on first use. There is no connection setup, latency, transport error, message
   size limit or delivery timeout. The only errors come from `SetWriteError`, `SetReadError` and marshaling.
-- **Reader and writer options.** `ReaderOption` and `WriterOption` are ignored, so `WriterSettings.Marshaler`,
-  `DisableTracePropagation`, and the writer's lifecycle hooks and spans have no effect.
+- **Writer options.** `WriterOption` is ignored, so `WriterSettings.Marshaler`, `DisableTracePropagation`, and the
+  writer's lifecycle hooks and spans have no effect.
 - **Per-config instances.** `Writer` returns the first writer created for a topic, whatever config later calls pass,
   and that first config's `Marshaler` / `Marshal` encodes every write.
-- **Decoding.** Messages carry the producer's `Marshaler` (nil means JSON), so `Message.Decode` ignores the
-  consumer's `Unmarshal` and `Marshaler`.
+- **Decoding outside a reader.** As with zkafka, topics store the encoded bytes, and a message from `Reader.Read`
+  decodes with the reader's settings: `ReaderOption`s over the topic config, then `Unmarshal` over `Marshaler` over
+  JSON. Because a group shares one reader, the first reader's settings apply to the whole group. Messages from
+  `TopicMessages` and `MsgAtOffset` have no reader, so they decode with the writer config's `Marshaler` (nil means
+  JSON).
 - **Offset reset.** `auto.offset.reset` of `earliest`, `smallest` or `beginning` starts a new group at offset 0.
   Anything else, including unset, starts at the end of the topic.
 - **Read timing.** A read of an empty topic sleeps for `ReadTimeoutMillis` (default 100ms) without watching the

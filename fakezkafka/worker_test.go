@@ -9,8 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/zillow/zkafka/v3/fakezkafka"
 	"github.com/zillow/zkafka/v3"
+	"github.com/zillow/zkafka/v3/fakezkafka"
 )
 
 type recordingProcessor struct {
